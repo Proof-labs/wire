@@ -2598,11 +2598,6 @@ pub struct DepositLocator {
 }
 
 impl DepositLocator {
-    /// Reserved inner-index byte value for `inner_index == None`.
-    // Widen both index fields to u32 if a Solana inner-instruction count
-    // ever nears 65535.
-    const INNER_SENTINEL: u16 = u16::MAX;
-
     /// Locator for a `ConfirmDeposit`/`FailDeposit` whose wire `locator` is
     /// absent (pre-locator bytes): top-level instruction 0, no inner.
     pub const LEGACY: Self = Self {
@@ -2612,25 +2607,18 @@ impl DepositLocator {
 
     /// The locator a dedup-key suffix names: the inverse of [`Self::id_suffix`].
     pub fn from_id_suffix(suffix: [u8; 4]) -> Self {
-        let [top_high, top_low, inner_high, inner_low] = suffix;
-        let inner = u16::from_be_bytes([inner_high, inner_low]);
-        Self {
-            top_index: u16::from_be_bytes([top_high, top_low]),
-            inner_index: (inner != Self::INNER_SENTINEL).then_some(inner),
-        }
+        crate::bridge::LocatorSuffix::from_bytes(suffix).into()
     }
 
     /// Fixed-width big-endian dedup-key suffix `[top(2)][inner-or-sentinel(2)]`.
+    /// Preserves historical key bytes for a locator carrying the reserved
+    /// inner index. Use `LocatorSuffix::try_from` for new authorizations.
     pub fn id_suffix(&self) -> [u8; 4] {
-        let mut suffix = [0u8; 4];
-        suffix[0..2].copy_from_slice(&self.top_index.to_be_bytes());
-        suffix[2..4].copy_from_slice(
-            &self
-                .inner_index
-                .unwrap_or(Self::INNER_SENTINEL)
-                .to_be_bytes(),
-        );
-        suffix
+        use crate::bridge::LocatorSuffix;
+
+        LocatorSuffix::try_from(*self)
+            .unwrap_or_else(|_| LocatorSuffix::top_level(self.top_index))
+            .into_bytes()
     }
 }
 

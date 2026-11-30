@@ -343,7 +343,7 @@ impl BridgeReceiptV1 {
 // Fixed-offset reads for decoders. Bounds hold by the `layout` end asserts;
 // the double slice avoids offset arithmetic entirely.
 #[allow(clippy::indexing_slicing)]
-fn read_array<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
+pub(super) fn read_array<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
     let mut out = [0u8; N];
     out.copy_from_slice(&bytes[at..][..N]);
     out
@@ -416,6 +416,9 @@ pub mod domains {
     /// `"bridge.withdrawal-receipt.v1"`, zero-padded — the longest tag, with
     /// four bytes spare.
     pub const WITHDRAWAL_RECEIPT: [u8; 32] = ascii_domain(b"bridge.withdrawal-receipt.v1");
+
+    /// `ascii32("bridge.deposit-sweep.v1")`.
+    pub const DEPOSIT_SWEEP: [u8; 32] = ascii_domain(b"bridge.deposit-sweep.v1");
 }
 
 /// Longest tag = full field width — the only mechanically meaningful bound
