@@ -6296,7 +6296,7 @@ impl ExecError {
             | ExecError::NonceReplay { .. }
             | ExecError::NonceBelowOldest { .. } => {
                 "Timestamp nonce failed replay-window validation. Use a unique millisecond Unix timestamp within \
-                 [block_time-2d, block_time+1d]; included failures burn their nonce."
+                 [block_time-2d, block_time+1d] ([block_time-2m, block_time+1m] for orders, cancels and position triggers). A rejected nonce is not burned; a failure after it is accepted burns it."
             }
             ExecError::MarketAlreadyExists(_) => {
                 "Attempted CreateMarket for a market ID already in the registry."
