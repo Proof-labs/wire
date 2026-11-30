@@ -496,7 +496,7 @@ name = "proof-wire"
 #   OperatorRegistry. The existing
 #   Withdrawal view gains a trailing defaulted quarantined; a reader built
 #   before it skips the key, and a view without it decodes as false.
-version = "14.0.0"
+version = "15.0.0"
 edition = "2021"
 
 [features]
