@@ -152,18 +152,15 @@ macro_rules! define_actions {
 define_actions! {
     Deposit => 5,                // 0x05
     Withdraw => 6,               // 0x06
-    CreateMarket => 7,           // 0x07
     WithdrawRequest => 8,        // 0x08
-    ConfirmDeposit => 9,         // 0x09
-    ConfirmWithdrawal => 10,     // 0x0A
-    FailWithdrawal => 11,        // 0x0B
     ApproveAgent => 12,          // 0x0C
     RevokeAgent => 13,           // 0x0D
-    // 0x01, 0x02, 0x03, 0x04, 0x0E, 0x0F, 0x11, 0x12, 0x14, 0x17 and 0x18 are
-    // retired: see `RETIRED_ACTION_BYTES`.
-    UpdateMarketFees => 16,      // 0x10
-    SetAccountFeeOverride => 19, // 0x13
-    FailDeposit => 21,           // 0x15
+    // 0x01, 0x02, 0x03, 0x04, 0x07, 0x09, 0x0A, 0x0B, 0x0E, 0x0F, 0x10, 0x11,
+    // 0x12, 0x13, 0x14, 0x15, 0x17 and 0x18 are retired: see
+    // `RETIRED_ACTION_BYTES`. 0x09, 0x0A, 0x0B and 0x15 were the single-signer
+    // custody actions, replaced by operator votes; 0x07, 0x10 and 0x13 were the
+    // single-key market creation, market settings and account fee override,
+    // replaced by the admin actions of the same names.
     SetUserMarketLeverage => 22, // 0x16
     CancelAllOrders => 25,       // 0x19
     CancelReplaceOrder => 26,    // 0x1A
@@ -208,7 +205,8 @@ define_actions! {
 /// never handed to a new action: `ActionType::try_from` rejects them and the
 /// byte ledger keeps their rows as `retired`.
 pub const RETIRED_ACTION_BYTES: &[u8] = &[
-    0x01, 0x02, 0x03, 0x04, 0x0E, 0x0F, 0x11, 0x12, 0x14, 0x17, 0x18, 0x22, 0x23, 0x24, 0x2E,
+    0x01, 0x02, 0x03, 0x04, 0x07, 0x09, 0x0A, 0x0B, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15,
+    0x17, 0x18, 0x22, 0x23, 0x24, 0x2E,
 ];
 
 /// State-independent transaction phase enforced once position triggers are
@@ -268,8 +266,6 @@ pub const fn action_block_phase(action_type: ActionType) -> BlockPhase {
     match action_type {
         ActionType::SubmitOracleObservation
         | ActionType::Deposit
-        | ActionType::ConfirmDeposit
-        | ActionType::FailWithdrawal
         // The custody actions share the credit-band phase: the payout record
         // and the bridge votes land before any settlement in the block.
         | ActionType::RecordWithdrawalPayout
@@ -287,13 +283,8 @@ pub const fn action_block_phase(action_type: ActionType) -> BlockPhase {
         | ActionType::ExecuteTriggers => BlockPhase::TriggerManagement,
         ActionType::PlaceOrders
         | ActionType::Withdraw
-        | ActionType::CreateMarket
         | ActionType::WithdrawRequest
-        | ActionType::ConfirmWithdrawal
         | ActionType::ResolveEvent
-        | ActionType::UpdateMarketFees
-        | ActionType::SetAccountFeeOverride
-        | ActionType::FailDeposit
         | ActionType::SetUserMarketLeverage
         | ActionType::CancelReplaceOrder
         | ActionType::AmendOrder
@@ -975,10 +966,8 @@ mod tests {
     };
     use crate::types::{
         AccountFeeOverrideChange, AmendOrder, ApproveAgent, CancelOrder, CancelReplaceOrder,
-        ConfirmDeposit, ConfirmWithdrawal, CreateMarket, CreateSubAccount, Deposit, FailWithdrawal,
-        FeeTier, FundingDeadBandBps, FundingInterestRate, MarkSourceMode, OrderEntry, OrderKind,
-        OwnerAddress, PlaceOrder, RevokeAgent, Side, SubAccountTransfer, TimeInForce,
-        UpdateMarketFees, Withdraw, WithdrawRequest,
+        CreateMarket, CreateSubAccount, Deposit, OrderEntry, OrderKind, OwnerAddress, PlaceOrder,
+        RevokeAgent, Side, SubAccountTransfer, TimeInForce, Withdraw, WithdrawRequest,
     };
 
     fn test_key() -> ed25519_dalek::SigningKey {
@@ -1080,7 +1069,6 @@ mod tests {
     fn test_golden_vectors() {
         const CREATE_SUB_ACCOUNT_HEX: &str = include_str!("../vectors/create_sub_account.hex");
         const SUB_ACCOUNT_TRANSFER_HEX: &str = include_str!("../vectors/sub_account_transfer.hex");
-        const UPDATE_MARKET_FEES_HEX: &str = include_str!("../vectors/update_market_fees.hex");
         const PROPOSE_UPDATE_MARKET_FEES_HEX: &str =
             include_str!("../vectors/propose_update_market_fees.hex");
         const PROPOSE_SET_ACCOUNT_FEE_OVERRIDE_HEX: &str =
@@ -1108,37 +1096,6 @@ mod tests {
                 200,
                 SUB_ACCOUNT_TRANSFER_HEX.trim(),
                 SubAccountTransfer::ACTION_TYPE,
-                true,
-            ),
-            (
-                Action::UpdateMarketFees(UpdateMarketFees {
-                    market: 7,
-                    signer: [0xC3; 20],
-                    taker_fee_bps: Some(5),
-                    maker_fee_bps: None,
-                    max_funding_rate_bps: Some(400),
-                    funding_interval_ms: Some(3_600_000),
-                    max_position_size: None,
-                    default_ttl_ms: None,
-                    net_delta_margin: None,
-                    tick_size: None,
-                    lot_size: None,
-                    primary_oracle_signer: None,
-                    oracle_staleness_ms: None,
-                    mark_source_mode: None,
-                    max_mark_spread_bps: None,
-                    cex_composite_staleness_ms: None,
-                    fee_tiers: None,
-                    im_bps: None,
-                    mm_bps: None,
-                    max_open_interest: Some(50_000_000),
-                    impact_notional: None,
-                    funding_dead_band_bps: Some(FundingDeadBandBps(10)),
-                    funding_interest_rate: Some(FundingInterestRate(-12_500)),
-                }),
-                300,
-                UPDATE_MARKET_FEES_HEX.trim(),
-                UpdateMarketFees::ACTION_TYPE,
                 true,
             ),
             (
@@ -1301,7 +1258,6 @@ mod tests {
                 registry_version: RegistryVersion(1),
                 action: AdminAction::CreateMarket(CreateMarket {
                     // Governance supplies authority; the nested signer is unused.
-                    signer: [0u8; 20],
                     ..Default::default()
                 }),
             }),
@@ -1415,55 +1371,10 @@ mod tests {
                 amount: 500_000,
                 signer: [0xEE; 20],
             }),
-            Action::CreateMarket(CreateMarket {
-                market: 10,
-                im_bps: 1000,
-                mm_bps: 500,
-                taker_fee_bps: 0,
-                maker_fee_bps: 0,
-                signer: [0xEE; 20],
-                funding_interval_ms: 0,
-                max_funding_rate_bps: 0,
-                pool_id: 0,
-                sz_decimals: 0,
-                ticker: String::new(),
-                max_open_interest: 0,
-                tick_size: 1,
-                lot_size: 1,
-            }),
             Action::WithdrawRequest(WithdrawRequest {
                 owner: [0x33; 20],
                 amount: 250_000,
                 solana_destination: [0x44; 32],
-            }),
-            Action::ConfirmDeposit(ConfirmDeposit {
-                owner: [0x55; 20],
-                amount: 100_000,
-                solana_tx_sig: vec![0xAB; 64],
-                signer: [0x66; 20],
-                locator: Some(DepositLocator {
-                    top_index: 3,
-                    inner_index: Some(1),
-                }),
-            }),
-            Action::ConfirmWithdrawal(ConfirmWithdrawal {
-                withdrawal_id: 99,
-                solana_tx_sig: vec![0xCD; 64],
-                signer: [0x77; 20],
-            }),
-            Action::FailWithdrawal(FailWithdrawal {
-                withdrawal_id: 100,
-                reason: "destination account closed".to_string(),
-                signer: [0x88; 20],
-            }),
-            Action::FailDeposit(crate::types::FailDeposit {
-                solana_signature: vec![0xEF; 64],
-                reason: crate::types::FailDepositReason::MalformedTx,
-                signer: [0x88; 20],
-                locator: Some(DepositLocator {
-                    top_index: 2,
-                    inner_index: None,
-                }),
             }),
             Action::ApproveAgent(ApproveAgent {
                 owner: [0x99; 20],
@@ -1508,40 +1419,6 @@ mod tests {
     // carried for eleven releases (confirm_withdrawal_receipt.hex,
     // fail_withdrawal_receipt.hex, authorize_withdrawal.hex) left with the
     // actions.
-
-    /// Decode-compat: the legacy terminal actions keep their 0x0A / 0x0B
-    /// discriminants and still decode byte-for-byte. This is what makes the
-    /// receipt widening a MINOR (additive), not a MAJOR, wire change — old
-    /// encoders/decoders are untouched.
-    #[test]
-    fn legacy_terminal_actions_still_decode() {
-        assert_eq!(ConfirmWithdrawal::ACTION_TYPE, 0x0A);
-        assert_eq!(FailWithdrawal::ACTION_TYPE, 0x0B);
-
-        let confirm = Action::ConfirmWithdrawal(ConfirmWithdrawal {
-            withdrawal_id: 777,
-            solana_tx_sig: vec![0xCD; 64],
-            signer: [0x77; 20],
-        });
-        let fail = Action::FailWithdrawal(FailWithdrawal {
-            withdrawal_id: 100,
-            reason: "destination account closed".to_string(),
-            signer: [0x88; 20],
-        });
-
-        let confirm_bytes = encode_tx(&confirm, 1).unwrap();
-        let fail_bytes = encode_tx(&fail, 2).unwrap();
-        assert_eq!(peek_action_type(&confirm_bytes), Some(0x0A));
-        assert_eq!(peek_action_type(&fail_bytes), Some(0x0B));
-        assert!(matches!(
-            decode_tx(&confirm_bytes).unwrap().action,
-            Action::ConfirmWithdrawal(_)
-        ));
-        assert!(matches!(
-            decode_tx(&fail_bytes).unwrap().action,
-            Action::FailWithdrawal(_)
-        ));
-    }
 
     // -- payout claim ---------------------------------------------------------
     //
@@ -1944,85 +1821,6 @@ mod tests {
 
     // -- deposit locator ----------------------------------------------------
 
-    /// Pre-locator `ConfirmDeposit`: the 4-field layout before the trailing
-    /// `locator` field. Frozen so the compat test proves old bytes still
-    /// decode under the new struct (the additive -> MINOR property).
-    #[derive(Serialize, Deserialize)]
-    struct PreLocatorConfirmDeposit {
-        owner: [u8; 20],
-        amount: u64,
-        solana_tx_sig: Vec<u8>,
-        signer: [u8; 20],
-    }
-
-    /// Pre-locator `FailDeposit`: the 3-field layout before `locator`.
-    #[derive(Serialize)]
-    struct PreLocatorFailDeposit {
-        solana_signature: Vec<u8>,
-        reason: FailDepositReason,
-        signer: [u8; 20],
-    }
-
-    #[test]
-    fn deposit_locator_is_backward_decodable() {
-        // Old ConfirmDeposit bytes (no locator) decode with locator == None.
-        let old_confirm = PreLocatorConfirmDeposit {
-            owner: [0x55; 20],
-            amount: 100_000,
-            solana_tx_sig: vec![0xAB; 64],
-            signer: [0x66; 20],
-        };
-        let bytes = rmp_serde::to_vec(&old_confirm).unwrap();
-        let decoded: ConfirmDeposit =
-            rmp_serde::from_slice(&bytes).expect("pre-locator ConfirmDeposit must still decode");
-        assert_eq!(decoded.owner, old_confirm.owner);
-        assert_eq!(decoded.amount, old_confirm.amount);
-        assert_eq!(decoded.solana_tx_sig, old_confirm.solana_tx_sig);
-        assert_eq!(decoded.locator, None, "absent locator decodes as None");
-
-        // Old FailDeposit bytes (no locator) decode with locator == None.
-        let old_fail = PreLocatorFailDeposit {
-            solana_signature: vec![0xEF; 64],
-            reason: FailDepositReason::MalformedTx,
-            signer: [0x88; 20],
-        };
-        let bytes = rmp_serde::to_vec(&old_fail).unwrap();
-        let decoded: FailDeposit =
-            rmp_serde::from_slice(&bytes).expect("pre-locator FailDeposit must still decode");
-        assert_eq!(decoded.solana_signature, old_fail.solana_signature);
-        assert_eq!(decoded.locator, None, "absent locator decodes as None");
-
-        // Direction that does NOT hold: rmp_serde positional structs require
-        // an exact array length, so new 5-element bytes are rejected by the
-        // strict old 4-field decoder (same property the OI-cap test pins).
-        // Released v2.3.x tags DO carry that strict 4-field decoder, so this
-        // is not "no released decoder exists". The append rides as MINOR
-        // because the locator lands with the deposit-feature release: no
-        // deployed producer emits locator-bearing bytes until every decoding
-        // node runs this version. One dependent does more than decode these
-        // actions: the gateway's structured `/exchange` path re-encodes
-        // `ConfirmDeposit` from JSON fields and verifies the client's
-        // signature over the result, so the appended element is a
-        // signing-contract change for anyone signing that structured form;
-        // the gateway cut that path over to the five-element layout with no
-        // external signer affected. Absent that coordination, this break
-        // would be MAJOR.
-        let none_confirm = ConfirmDeposit {
-            owner: [0x55; 20],
-            amount: 100_000,
-            solana_tx_sig: vec![0xAB; 64],
-            signer: [0x66; 20],
-            locator: None,
-        };
-        let new_bytes = rmp_serde::to_vec(&none_confirm).unwrap();
-        assert!(
-            rmp_serde::from_slice::<PreLocatorConfirmDeposit>(&new_bytes).is_err(),
-            "new locator-bearing bytes are not decodable by the strict old layout"
-        );
-    }
-
-    /// The locator suffix is the fixed-width BE `[top(2)][inner-or-sentinel(2)]`
-    /// and the sentinel distinguishes "no inner" from inner index 0.
     #[test]
     fn deposit_locator_suffix_encoding() {
         assert_eq!(
@@ -2093,7 +1891,6 @@ mod tests {
             proposer: SignerAddress([0xA1; 20]),
             registry_version: RegistryVersion(1),
             action: AdminAction::CreateMarket(CreateMarket {
-                signer: [0u8; 20],
                 ..Default::default()
             }),
         });
@@ -2135,7 +1932,7 @@ mod tests {
             (
                 "ProposeAdminAction",
                 propose,
-                "93dc0014cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca10181ac4372656174654d61726b65749e00cd0d06cd06830502dc00140000000000000000000000000000000000000000cdea60cd0bb80000a0000101",
+                "93dc0014cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca10181ac4372656174654d61726b65749d00cd0d06cd06830502cdea60cd0bb80000a0000101",
             ),
             (
                 "ApproveAdminAction",
@@ -2622,7 +2419,6 @@ mod tests {
     #[test]
     fn admin_action_tags_are_derived_from_the_typed_arm() {
         let create = AdminAction::CreateMarket(CreateMarket {
-            signer: [0u8; 20],
             ..Default::default()
         });
         let rotate = AdminAction::UpdateAdminSignerRegistry(UpdateAdminSignerRegistry {
@@ -2896,7 +2692,6 @@ mod tests {
             mm_bps: 1667,
             taker_fee_bps: 5,
             maker_fee_bps: 2,
-            signer: [0u8; 20],
             max_open_interest: 0,
             impact_notional: 1_000_000_000,
         });
@@ -2906,7 +2701,6 @@ mod tests {
         let batch = AdminAction::Batch(vec![
             AdminBatchItem::CreateMarket(CreateMarket {
                 market: 15,
-                signer: [0u8; 20],
                 ..Default::default()
             }),
             AdminBatchItem::AttachConditional(attach_cmd),
@@ -2914,11 +2708,11 @@ mod tests {
         for (action, expected) in [
             (
                 &attach,
-                "424729ae1b5fbbfd182d4e099ca565a06347fa68fb334fd325725d2a38eaa82a",
+                "2fd9a46ef0aa4ba0c6b9f60afd63a11a0cbe54308b616a71524bb370a9651fae",
             ),
             (
                 &batch,
-                "27b0091972e0da2193ba71736966457ccf2debbbf3b228fa9f3d263f93cbad1b",
+                "60eee21da86f9a16a0f26f105447e135ef2301d0cc03ff3dc4470350ce653a56",
             ),
         ] {
             let h = admin_proposal_content_hash(
@@ -3039,14 +2833,13 @@ mod tests {
             mm_bps: 1667,
             taker_fee_bps: 5,
             maker_fee_bps: 2,
-            signer: [0u8; 20],
             max_open_interest: 0,
             impact_notional: 1_000_000_000,
         });
         assert_eq!(attach.action_tag(), 10);
         assert_eq!(
             hex_string(&canonical_admin_action_bytes(&attach).expect("attach arm encodes")),
-            "81b1417474616368436f6e646974696f6e616c9a5b0fcd238ccd0d06cd06830502dc0014000000000000000000000000000000000000000000ce3b9aca00"
+            "81b1417474616368436f6e646974696f6e616c995b0fcd238ccd0d06cd0683050200ce3b9aca00"
         );
 
         let AdminAction::AttachConditional(attach_cmd) = attach else {
@@ -3058,7 +2851,6 @@ mod tests {
         let batch = AdminAction::Batch(vec![
             AdminBatchItem::CreateMarket(CreateMarket {
                 market: 15,
-                signer: [0u8; 20],
                 ..Default::default()
             }),
             AdminBatchItem::AttachConditional(attach_cmd),
@@ -3066,7 +2858,7 @@ mod tests {
         assert_eq!(batch.action_tag(), 4);
         assert_eq!(
             hex_string(&canonical_admin_action_bytes(&batch).expect("batch encodes")),
-            "81a542617463689281ac4372656174654d61726b65749e0fcd0d06cd06830502dc00140000000000000000000000000000000000000000cdea60cd0bb80000a000010181b1417474616368436f6e646974696f6e616c9a5b0fcd238ccd0d06cd06830502dc0014000000000000000000000000000000000000000000ce3b9aca00"
+            "81a542617463689281ac4372656174654d61726b65749d0fcd0d06cd06830502cdea60cd0bb80000a000010181b1417474616368436f6e646974696f6e616c995b0fcd238ccd0d06cd0683050200ce3b9aca00"
         );
     }
 
@@ -3175,7 +2967,6 @@ mod tests {
             resolution_window_ms: u64::MAX,
             taker_fee_bps: u32::MAX,
             maker_fee_bps: u32::MAX,
-            signer: [0u8; 20],
             oracle_source: Some(EventOracleSource::MarketOracle {
                 market: u32::MAX,
                 strike_price: u64::MAX,
@@ -3200,7 +2991,6 @@ mod tests {
             mm_bps: u32::MAX,
             taker_fee_bps: u32::MAX,
             maker_fee_bps: u32::MAX,
-            signer: [0u8; 20],
             max_open_interest: u64::MAX,
             impact_notional: 1_000_000_000,
         };
@@ -3211,7 +3001,6 @@ mod tests {
             mm_bps: u32::MAX,
             taker_fee_bps: u32::MAX,
             maker_fee_bps: u32::MAX,
-            signer: [0u8; 20],
             funding_interval_ms: u64::MAX,
             max_funding_rate_bps: u32::MAX,
             pool_id: u8::MAX,
@@ -3240,7 +3029,6 @@ mod tests {
     #[test]
     fn admin_proposal_content_hash_golden_vectors() {
         let create = AdminAction::CreateMarket(CreateMarket {
-            signer: [0u8; 20],
             ..Default::default()
         });
         let h1 = admin_proposal_content_hash(
@@ -3257,7 +3045,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             hex_string(&h1),
-            "a4de11bbe373974cae0de8f1116681cd7f08ecab07b007bea1067cbd0f19fb4f"
+            "5176d48959040cd454aa6b09b4a9a985be3785e68c80594c636bda319d0529ad"
         );
 
         // One-field sensitivity: registry_version 3 → 4 changes the hash.
@@ -3275,7 +3063,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             hex_string(&h2),
-            "da916970c56796acd6cc8a67bfba8430598c94dafaf5b1eb54f40479a380be9c"
+            "2aba9bf7ac376e0c62a70752196a642b8761e2fee24ce04b1a5e8459c6b55076"
         );
         assert_ne!(h1, h2);
 
@@ -3313,7 +3101,6 @@ mod tests {
         });
         let worst_create = AdminAction::CreateMarket(CreateMarket {
             ticker: "X".repeat(MAX_TICKER_LEN),
-            signer: [0u8; 20],
             ..Default::default()
         });
         for action in [worst_registry, worst_create] {
@@ -3376,345 +3163,79 @@ mod tests {
             max_funding_rate_bps: 0,
             pool_id: 0,
         };
-        let envelope = WireTxEnvelope {
-            version: 2,
-            action_type: CreateMarket::ACTION_TYPE,
-            seq: 42,
-            payload: WireBlob::from_test_payload(rmp_serde::to_vec(&legacy).unwrap()),
-            pubkey: [0u8; 32],
-            signature: [0u8; 64],
-        };
-        let encoded = rmp_serde::to_vec(&envelope).unwrap();
         // sz_decimals is a mandatory creation input — a payload that omits it
         // must fail to decode rather than silently defaulting to scale 0.
         assert!(
-            matches!(decode_tx(&encoded), Err(ExecError::DecodeError(_))),
+            rmp_serde::from_slice::<CreateMarket>(&rmp_serde::to_vec(&legacy).unwrap()).is_err(),
             "pre-sz_decimals CreateMarket payload must be rejected"
         );
     }
 
-    /// Frozen action payloads from immediately before the OI-cap tail fields.
-    /// These deliberately derive both directions so the compatibility test
-    /// proves old bytes → new decoder and new bytes → old decoder.
-    #[derive(Debug, PartialEq, Serialize, Deserialize)]
-    struct PreOiCreateMarket {
+    /// `CreateMarket` as releases up to 17.0 encoded it: with the inner
+    /// `signer` (always zero under the quorum) after `maker_fee_bps`.
+    #[derive(Debug, Serialize)]
+    struct SignedCreateMarket {
         market: u32,
         im_bps: u32,
         mm_bps: u32,
         taker_fee_bps: u32,
         maker_fee_bps: u32,
+        #[serde(with = "crate::wire_bytes")]
         signer: [u8; 20],
         funding_interval_ms: u64,
         max_funding_rate_bps: u32,
         pool_id: u8,
         sz_decimals: u8,
         ticker: String,
+        max_open_interest: u64,
+        tick_size: u64,
+        lot_size: u64,
     }
 
-    #[derive(Debug, PartialEq, Serialize, Deserialize)]
-    struct PreOiUpdateMarketFees {
-        market: u32,
-        signer: [u8; 20],
-        taker_fee_bps: Option<u32>,
-        maker_fee_bps: Option<u32>,
-        max_funding_rate_bps: Option<u32>,
-        funding_interval_ms: Option<u64>,
-        max_position_size: Option<u64>,
-        default_ttl_ms: Option<u64>,
-        net_delta_margin: Option<bool>,
-        tick_size: Option<u64>,
-        lot_size: Option<u64>,
-        primary_oracle_signer: Option<[u8; 20]>,
-        oracle_staleness_ms: Option<u64>,
-        mark_source_mode: Option<MarkSourceMode>,
-        max_mark_spread_bps: Option<u32>,
-        cex_composite_staleness_ms: Option<u64>,
-        partial_liquidation_enabled: Option<bool>,
-        fee_tiers: Option<Vec<FeeTier>>,
-        im_bps: Option<u32>,
-        mm_bps: Option<u32>,
-    }
-
-    fn pre_oi_create_market() -> PreOiCreateMarket {
-        PreOiCreateMarket {
+    /// The inner signer left `CreateMarket` in a major release: the payload is
+    /// a 13-element array whatever its values, and bytes in the earlier
+    /// 14-element layout no longer decode.
+    #[test]
+    fn create_market_drops_the_signer_in_a_major_release() {
+        let current = |max_open_interest| CreateMarket {
             market: 91,
             im_bps: 1000,
             mm_bps: 500,
             taker_fee_bps: 4,
             maker_fee_bps: 2,
-            signer: [0x91; 20],
             funding_interval_ms: 60_000,
             max_funding_rate_bps: 100,
             pool_id: 3,
             sz_decimals: 2,
             ticker: "LEGACY".to_owned(),
-        }
-    }
-
-    fn pre_oi_update_market_fees() -> PreOiUpdateMarketFees {
-        PreOiUpdateMarketFees {
-            market: 91,
-            signer: [0x91; 20],
-            taker_fee_bps: Some(5),
-            maker_fee_bps: Some(1),
-            max_funding_rate_bps: None,
-            funding_interval_ms: None,
-            max_position_size: Some(1_000),
-            default_ttl_ms: None,
-            net_delta_margin: Some(true),
-            tick_size: Some(10),
-            lot_size: Some(2),
-            primary_oracle_signer: None,
-            oracle_staleness_ms: None,
-            mark_source_mode: None,
-            max_mark_spread_bps: None,
-            cex_composite_staleness_ms: None,
-            partial_liquidation_enabled: None,
-            fee_tiers: None,
-            im_bps: Some(1_500),
-            mm_bps: Some(750),
-        }
-    }
-
-    #[test]
-    fn oi_cap_tail_fields_accept_legacy_payloads_but_require_a_major_release() {
-        // Frozen 11-field CreateMarket bytes decode under the new action.
-        let old_create = pre_oi_create_market();
-        let old_create_bytes = rmp_serde::to_vec(&old_create).unwrap();
-        let decoded: CreateMarket = rmp_serde::from_slice(&old_create_bytes).unwrap();
-        assert_eq!(decoded.market, old_create.market);
-        assert_eq!(decoded.ticker, old_create.ticker);
-        assert_eq!(decoded.max_open_interest, 0);
-
-        // The v2 serializer is LENGTH-STABLE: a zero cap and a non-zero cap
-        // both encode as a 14-element array, differing only in the tail value.
-        // This is the property to defend. A serializer that dropped the zero
-        // tail would buy byte-identity with v1 at the cost of making the array
-        // length depend on the field's value — and in a positional layout that
-        // means a future 13th field would be silently shifted into slot 11
-        // whenever the cap happened to be zero. Pin the msgpack fixarray
-        // header (0x90 | n) so a regression is caught at the byte level.
-        let with_cap = |max_open_interest| CreateMarket {
-            market: old_create.market,
-            im_bps: old_create.im_bps,
-            mm_bps: old_create.mm_bps,
-            taker_fee_bps: old_create.taker_fee_bps,
-            maker_fee_bps: old_create.maker_fee_bps,
-            signer: old_create.signer,
-            funding_interval_ms: old_create.funding_interval_ms,
-            max_funding_rate_bps: old_create.max_funding_rate_bps,
-            pool_id: old_create.pool_id,
-            sz_decimals: old_create.sz_decimals,
-            ticker: old_create.ticker.clone(),
             max_open_interest,
             tick_size: 0,
             lot_size: 0,
         };
-        let uncapped_bytes = rmp_serde::to_vec(&with_cap(0)).unwrap();
-        let capped_bytes = rmp_serde::to_vec(&with_cap(77)).unwrap();
-        assert_eq!(
-            old_create_bytes[0], 0x9b,
-            "frozen v1 CreateMarket must be an 11-element array"
-        );
-        assert_eq!(
-            uncapped_bytes[0], 0x9e,
-            "zero-cap CreateMarket must still be a 14-element array"
-        );
-        assert_eq!(
-            capped_bytes[0], 0x9e,
-            "capped CreateMarket must be a 14-element array"
-        );
-
-        // The uncapped body is the frozen v1 body plus explicit `0` cap, tick
-        // and lot tails (msgpack positive fixint 0x00) — a pure append, which is
-        // what keeps legacy payloads decodable while the length stays
-        // value-independent.
-        assert_eq!(
-            uncapped_bytes[1..].to_vec(),
-            [&old_create_bytes[1..], &[0x00u8, 0x00, 0x00][..]].concat()
-        );
-
-        // A 12-element payload from before the tick and lot tails decodes ungated.
-        let pre_tick = [&[0x9cu8][..], &capped_bytes[1..capped_bytes.len() - 2]].concat();
-        let decoded: CreateMarket =
-            rmp_serde::from_slice(&pre_tick).expect("a 12-element CreateMarket still decodes");
-        assert_eq!(
-            (
-                decoded.max_open_interest,
-                decoded.tick_size,
-                decoded.lot_size
-            ),
-            (77, 0, 0)
-        );
-
-        // A frozen 11-field decoder rejects BOTH v2 sequences — capped and
-        // uncapped alike. MessagePack positional structs require an exact array
-        // length, so no v2 CreateMarket is forward-decodable by v1 and this wire
-        // change is MAJOR. (Under a zero-skipping serializer the uncapped form
-        // would have survived here; giving that up is the deliberate trade.)
-        for (label, bytes) in [("uncapped", &uncapped_bytes), ("capped", &capped_bytes)] {
-            let error = rmp_serde::from_slice::<PreOiCreateMarket>(bytes).unwrap_err();
-            assert!(
-                error.to_string().contains("length")
-                    || error.to_string().contains("LengthMismatch"),
-                "unexpected frozen CreateMarket decoder error ({label}): {error}"
-            );
+        for cap in [0, 77] {
+            let bytes = rmp_serde::to_vec(&current(cap)).unwrap();
+            assert_eq!(bytes[0], 0x9d, "CreateMarket is a 13-element array");
         }
-
-        // UpdateMarketFees: a frozen 20-field decoder rejects the current
-        // shape. The backward direction no longer holds since the per-market
-        // partial-liquidation flag left the action (see
-        // `release_7_update_market_fees_bytes_no_longer_decode`).
-        let old_update = pre_oi_update_market_fees();
-
-        let new_update = UpdateMarketFees {
-            market: old_update.market,
-            signer: old_update.signer,
-            taker_fee_bps: old_update.taker_fee_bps,
-            maker_fee_bps: old_update.maker_fee_bps,
-            max_funding_rate_bps: old_update.max_funding_rate_bps,
-            funding_interval_ms: old_update.funding_interval_ms,
-            max_position_size: old_update.max_position_size,
-            default_ttl_ms: old_update.default_ttl_ms,
-            net_delta_margin: old_update.net_delta_margin,
-            tick_size: old_update.tick_size,
-            lot_size: old_update.lot_size,
-            primary_oracle_signer: old_update.primary_oracle_signer,
-            oracle_staleness_ms: old_update.oracle_staleness_ms,
-            mark_source_mode: old_update.mark_source_mode,
-            max_mark_spread_bps: old_update.max_mark_spread_bps,
-            cex_composite_staleness_ms: old_update.cex_composite_staleness_ms,
-            fee_tiers: old_update.fee_tiers.clone(),
-            im_bps: old_update.im_bps,
-            mm_bps: old_update.mm_bps,
-            max_open_interest: Some(99),
-            impact_notional: None,
-            funding_dead_band_bps: None,
-            funding_interest_rate: None,
-        };
-        // Same length since the flag left, so the frozen decoder refuses on
-        // the first shifted field rather than on the array length.
-        assert!(rmp_serde::from_slice::<PreOiUpdateMarketFees>(
-            &rmp_serde::to_vec(&new_update).unwrap(),
-        )
-        .is_err());
-    }
-
-    /// `UpdateMarketFees` as wire 7.0.0 encodes it: the per-market
-    /// partial-liquidation flag sits between the composite staleness and the
-    /// fee tiers.
-    #[derive(Debug, PartialEq, Serialize, Deserialize)]
-    struct Release7UpdateMarketFees {
-        market: u32,
-        signer: [u8; 20],
-        taker_fee_bps: Option<u32>,
-        maker_fee_bps: Option<u32>,
-        max_funding_rate_bps: Option<u32>,
-        funding_interval_ms: Option<u64>,
-        max_position_size: Option<u64>,
-        default_ttl_ms: Option<u64>,
-        net_delta_margin: Option<bool>,
-        tick_size: Option<u64>,
-        lot_size: Option<u64>,
-        primary_oracle_signer: Option<[u8; 20]>,
-        oracle_staleness_ms: Option<u64>,
-        mark_source_mode: Option<MarkSourceMode>,
-        max_mark_spread_bps: Option<u32>,
-        cex_composite_staleness_ms: Option<u64>,
-        partial_liquidation_enabled: Option<bool>,
-        fee_tiers: Option<Vec<FeeTier>>,
-        im_bps: Option<u32>,
-        mm_bps: Option<u32>,
-        max_open_interest: Option<u64>,
-    }
-
-    #[test]
-    fn release_7_update_market_fees_bytes_with_the_partial_flag_no_longer_decode() {
-        let old = Release7UpdateMarketFees {
+        let earlier = rmp_serde::to_vec(&SignedCreateMarket {
             market: 91,
-            signer: [0x91; 20],
-            taker_fee_bps: Some(5),
-            maker_fee_bps: None,
-            max_funding_rate_bps: None,
-            funding_interval_ms: None,
-            max_position_size: None,
-            default_ttl_ms: None,
-            net_delta_margin: None,
-            tick_size: None,
-            lot_size: None,
-            primary_oracle_signer: None,
-            oracle_staleness_ms: None,
-            mark_source_mode: None,
-            max_mark_spread_bps: None,
-            cex_composite_staleness_ms: None,
-            partial_liquidation_enabled: Some(true),
-            fee_tiers: None,
-            im_bps: None,
-            mm_bps: None,
-            max_open_interest: None,
-        };
-        let bytes = rmp_serde::to_vec(&old).unwrap();
-        assert_eq!(
-            bytes[0], 0xdc,
-            "wire 7.0.0 UpdateMarketFees is a 21-element array"
-        );
-        let error = rmp_serde::from_slice::<UpdateMarketFees>(&bytes).unwrap_err();
+            im_bps: 1000,
+            mm_bps: 500,
+            taker_fee_bps: 4,
+            maker_fee_bps: 2,
+            signer: [0; 20],
+            funding_interval_ms: 60_000,
+            max_funding_rate_bps: 100,
+            pool_id: 3,
+            sz_decimals: 2,
+            ticker: "LEGACY".to_owned(),
+            max_open_interest: 77,
+            tick_size: 0,
+            lot_size: 0,
+        })
+        .unwrap();
         assert!(
-            error.to_string().contains("expected a sequence"),
-            "unexpected UpdateMarketFees decoder error: {error}"
-        );
-    }
-
-    #[test]
-    fn update_market_fees_requires_the_funding_terms_tail() {
-        let update = UpdateMarketFees {
-            market: 91,
-            signer: [0x91; 20],
-            taker_fee_bps: Some(5),
-            maker_fee_bps: None,
-            max_funding_rate_bps: None,
-            funding_interval_ms: None,
-            max_position_size: None,
-            default_ttl_ms: None,
-            net_delta_margin: None,
-            tick_size: None,
-            lot_size: None,
-            primary_oracle_signer: None,
-            oracle_staleness_ms: None,
-            mark_source_mode: None,
-            max_mark_spread_bps: None,
-            cex_composite_staleness_ms: None,
-            fee_tiers: None,
-            im_bps: None,
-            mm_bps: None,
-            max_open_interest: None,
-            impact_notional: None,
-            funding_dead_band_bps: Some(FundingDeadBandBps(10)),
-            funding_interest_rate: Some(FundingInterestRate(-12_500)),
-        };
-        let bytes = rmp_serde::to_vec(&update).unwrap();
-        let decoded: UpdateMarketFees = rmp_serde::from_slice(&bytes).unwrap();
-        assert_eq!(format!("{decoded:?}"), format!("{update:?}"));
-
-        // The previous 21-element shape: this one with both tail fields nil and dropped.
-        let untailed = UpdateMarketFees {
-            funding_dead_band_bps: None,
-            funding_interest_rate: None,
-            ..update
-        };
-        let mut old = rmp_serde::to_vec(&untailed).unwrap();
-        assert_eq!(
-            old[..3],
-            [0xdc, 0x00, 23],
-            "current shape is a 23-element array16"
-        );
-        assert_eq!(old[old.len() - 2..], [0xc0, 0xc0]);
-        old.truncate(old.len() - 2);
-        old[2] = 21;
-        let error = rmp_serde::from_slice::<UpdateMarketFees>(&old).unwrap_err();
-        assert!(
-            error.to_string().contains("length") || error.to_string().contains("LengthMismatch"),
-            "unexpected UpdateMarketFees decoder error: {error}"
+            rmp_serde::from_slice::<CreateMarket>(&earlier).is_err(),
+            "a CreateMarket carrying the signer no longer decodes"
         );
     }
 
@@ -3760,43 +3281,10 @@ mod tests {
                 amount: u64::MAX,
                 signer: [0xEE; 20],
             }),
-            Action::CreateMarket(CreateMarket {
-                market: u32::MAX,
-                im_bps: u32::MAX,
-                mm_bps: u32::MAX,
-                taker_fee_bps: u32::MAX,
-                maker_fee_bps: u32::MAX,
-                signer: [0xFF; 20],
-                funding_interval_ms: u64::MAX,
-                max_funding_rate_bps: u32::MAX,
-                pool_id: 0,
-                sz_decimals: 0,
-                ticker: String::new(),
-                max_open_interest: 0,
-                tick_size: 1,
-                lot_size: 1,
-            }),
             Action::WithdrawRequest(WithdrawRequest {
                 owner: [0xFF; 20],
                 amount: u64::MAX,
                 solana_destination: [0xFF; 32],
-            }),
-            Action::ConfirmDeposit(ConfirmDeposit {
-                owner: [0xFF; 20],
-                amount: u64::MAX,
-                solana_tx_sig: vec![0xFF; 1024],
-                signer: [0xFF; 20],
-                locator: None,
-            }),
-            Action::ConfirmWithdrawal(ConfirmWithdrawal {
-                withdrawal_id: u64::MAX,
-                solana_tx_sig: vec![0xFF; 1024],
-                signer: [0xFF; 20],
-            }),
-            Action::FailWithdrawal(FailWithdrawal {
-                withdrawal_id: u64::MAX,
-                reason: "x".repeat(1024),
-                signer: [0xFF; 20],
             }),
             Action::CreateSubAccount(CreateSubAccount {
                 owner: OwnerAddress::new([0xFF; 20]),
@@ -3854,43 +3342,10 @@ mod tests {
                 amount: 0,
                 signer: [0xEE; 20],
             }),
-            Action::CreateMarket(CreateMarket {
-                market: 0,
-                im_bps: 0,
-                mm_bps: 0,
-                taker_fee_bps: 0,
-                maker_fee_bps: 0,
-                signer: [0u8; 20],
-                funding_interval_ms: 0,
-                max_funding_rate_bps: 0,
-                pool_id: 0,
-                sz_decimals: 0,
-                ticker: String::new(),
-                max_open_interest: 0,
-                tick_size: 1,
-                lot_size: 1,
-            }),
             Action::WithdrawRequest(WithdrawRequest {
                 owner: [0u8; 20],
                 amount: 0,
                 solana_destination: [0u8; 32],
-            }),
-            Action::ConfirmDeposit(ConfirmDeposit {
-                owner: [0u8; 20],
-                amount: 0,
-                solana_tx_sig: vec![],
-                signer: [0u8; 20],
-                locator: None,
-            }),
-            Action::ConfirmWithdrawal(ConfirmWithdrawal {
-                withdrawal_id: 0,
-                solana_tx_sig: vec![],
-                signer: [0u8; 20],
-            }),
-            Action::FailWithdrawal(FailWithdrawal {
-                withdrawal_id: 0,
-                reason: String::new(),
-                signer: [0u8; 20],
             }),
             Action::CreateSubAccount(CreateSubAccount {
                 owner: OwnerAddress::new([0u8; 20]),
@@ -3965,43 +3420,10 @@ mod tests {
                     amount: i * 500,
                     signer: [0xEE; 20],
                 }),
-                Action::CreateMarket(CreateMarket {
-                    market,
-                    im_bps: (i as u32) % 5000,
-                    mm_bps: (i as u32) % 2500,
-                    taker_fee_bps: 0,
-                    maker_fee_bps: 0,
-                    signer: owner,
-                    funding_interval_ms: 0,
-                    max_funding_rate_bps: 0,
-                    pool_id: 0,
-                    sz_decimals: 0,
-                    ticker: String::new(),
-                    max_open_interest: 0,
-                    tick_size: 1,
-                    lot_size: 1,
-                }),
                 Action::WithdrawRequest(WithdrawRequest {
                     owner,
                     amount: i * 200,
                     solana_destination: dest,
-                }),
-                Action::ConfirmDeposit(ConfirmDeposit {
-                    owner,
-                    amount: i * 300,
-                    solana_tx_sig: i.to_le_bytes().to_vec(),
-                    signer: owner,
-                    locator: None,
-                }),
-                Action::ConfirmWithdrawal(ConfirmWithdrawal {
-                    withdrawal_id: i,
-                    solana_tx_sig: i.to_le_bytes().to_vec(),
-                    signer: owner,
-                }),
-                Action::FailWithdrawal(FailWithdrawal {
-                    withdrawal_id: i,
-                    reason: format!("fail_{i}"),
-                    signer: owner,
                 }),
             ];
 
@@ -4184,16 +3606,9 @@ mod tests {
             (ActionType::CancelOrders, BlockPhase::TriggerManagement),
             (ActionType::Deposit, BlockPhase::PriceCreditPrefix),
             (ActionType::Withdraw, BlockPhase::Ordinary),
-            (ActionType::CreateMarket, BlockPhase::Ordinary),
             (ActionType::WithdrawRequest, BlockPhase::Ordinary),
-            (ActionType::ConfirmDeposit, BlockPhase::PriceCreditPrefix),
-            (ActionType::ConfirmWithdrawal, BlockPhase::Ordinary),
-            (ActionType::FailWithdrawal, BlockPhase::PriceCreditPrefix),
             (ActionType::ApproveAgent, BlockPhase::AgentAuthority),
             (ActionType::RevokeAgent, BlockPhase::AgentAuthority),
-            (ActionType::UpdateMarketFees, BlockPhase::Ordinary),
-            (ActionType::SetAccountFeeOverride, BlockPhase::Ordinary),
-            (ActionType::FailDeposit, BlockPhase::Ordinary),
             (ActionType::SetUserMarketLeverage, BlockPhase::Ordinary),
             (
                 ActionType::CancelClientOrders,
@@ -4424,43 +3839,10 @@ mod tests {
                 amount: 1,
                 signer: [0xEE; 20],
             }),
-            Action::CreateMarket(CreateMarket {
-                market: 1,
-                im_bps: 1000,
-                mm_bps: 500,
-                taker_fee_bps: 0,
-                maker_fee_bps: 0,
-                signer: [0xEE; 20],
-                funding_interval_ms: 0,
-                max_funding_rate_bps: 0,
-                pool_id: 0,
-                sz_decimals: 0,
-                ticker: String::new(),
-                max_open_interest: 0,
-                tick_size: 1,
-                lot_size: 1,
-            }),
             Action::WithdrawRequest(WithdrawRequest {
                 owner: [0; 20],
                 amount: 1,
                 solana_destination: [0; 32],
-            }),
-            Action::ConfirmDeposit(ConfirmDeposit {
-                owner: [0; 20],
-                amount: 1,
-                solana_tx_sig: vec![0; 64],
-                signer: [0; 20],
-                locator: None,
-            }),
-            Action::ConfirmWithdrawal(ConfirmWithdrawal {
-                withdrawal_id: 1,
-                solana_tx_sig: vec![0; 64],
-                signer: [0; 20],
-            }),
-            Action::FailWithdrawal(FailWithdrawal {
-                withdrawal_id: 1,
-                reason: "test".into(),
-                signer: [0; 20],
             }),
             Action::ApproveAgent(ApproveAgent {
                 owner: [0xAA; 20],
@@ -4760,43 +4142,27 @@ mod tests {
                         amount: seq + 1,
                         signer: [0xEE; 20],
                     }),
-                    6 => Action::CreateMarket(CreateMarket {
-                        market: seq as u32 + 1,
-                        im_bps: 1000,
-                        mm_bps: 500,
-                        taker_fee_bps: 0,
-                        maker_fee_bps: 0,
-                        signer: owner,
-                        funding_interval_ms: 0,
-                        max_funding_rate_bps: 0,
-                        pool_id: 0,
-                        sz_decimals: 0,
-                        ticker: String::new(),
-                        max_open_interest: 0,
-                        tick_size: 1,
-                        lot_size: 1,
+                    6 => Action::CancelAllOrders(CancelAllOrders {
+                        owner,
+                        market: None,
                     }),
                     7 => Action::WithdrawRequest(WithdrawRequest {
                         owner,
                         amount: seq + 1,
                         solana_destination: [0x11; 32],
                     }),
-                    8 => Action::ConfirmDeposit(ConfirmDeposit {
+                    8 => Action::WithdrawRequest(WithdrawRequest {
                         owner,
-                        amount: seq + 1,
-                        solana_tx_sig: vec![seq as u8; 64],
-                        signer: owner,
-                        locator: None,
+                        amount: seq + 2,
+                        solana_destination: [0x22; 32],
                     }),
-                    9 => Action::ConfirmWithdrawal(ConfirmWithdrawal {
-                        withdrawal_id: seq,
-                        solana_tx_sig: vec![seq as u8; 64],
-                        signer: owner,
+                    9 => Action::ApproveAgent(ApproveAgent {
+                        owner,
+                        agent_pubkey: [seq as u8 ^ 0xFF; 32],
                     }),
-                    10 => Action::FailWithdrawal(FailWithdrawal {
-                        withdrawal_id: seq,
-                        reason: format!("reason-{seq}"),
-                        signer: owner,
+                    10 => Action::RevokeAgent(RevokeAgent {
+                        owner,
+                        agent_pubkey: [seq as u8 ^ 0xFF; 32],
                     }),
                     11 => Action::ApproveAgent(ApproveAgent {
                         owner,
@@ -5009,25 +4375,11 @@ mod tests {
         ))
         .unwrap();
 
-        // Envelope uses WireBlob for payload, which enforces msgpack
-        // bin encoding at the type level. The pubkey/signature are zero
-        // because this test only exercises the codec's payload-decode
-        // path, not signature verification.
-        let envelope = WireTxEnvelope {
-            version: 2,
-            action_type: CreateMarket::ACTION_TYPE,
-            seq: 0,
-            payload: WireBlob::from_test_payload(payload_bytes),
-            pubkey: [0u8; 32],
-            signature: [0u8; 64],
-        };
-        let encoded = rmp_serde::to_vec(&envelope).unwrap();
-
         // sz_decimals is now a mandatory creation input with no serde(default).
         // The legacy 8-field shape (no pool_id, no sz_decimals) can no longer
         // decode — old SDK clients must be upgraded to emit the field.
         assert!(
-            matches!(decode_tx(&encoded), Err(ExecError::DecodeError(_))),
+            rmp_serde::from_slice::<CreateMarket>(&payload_bytes).is_err(),
             "pre-sz_decimals 8-field CreateMarket payload must be rejected"
         );
     }

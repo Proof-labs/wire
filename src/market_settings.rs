@@ -13,12 +13,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::types::{
     ExecError, FeeTier, FundingDeadBandBps, FundingInterestRate, MarkSourceMode, MarketId,
-    UpdateMarketFees,
 };
 
 /// The settings changes recorded for a market since the sequence was
-/// introduced: every `UpdateMarketFees` that changes at least one of its
-/// settings, by one key or by the admin quorum, adds one. A market with none
+/// introduced: every admin quorum `UpdateMarketFees` that changes at least
+/// one of its settings adds one. A market with none
 /// is at 0, so a market that existed before reads 0 whatever its history.
 #[derive(
     Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
@@ -50,175 +49,134 @@ pub struct QuorumUpdateMarketFees {
     pub change: MarketSettingsChange,
 }
 
-/// The settings one change sets on `market`: every field of
-/// [`UpdateMarketFees`] but its `signer`, in the same order. Each field means
-/// what the field of the same name there means; `None` leaves that setting as
-/// it is.
+/// The settings one admin-quorum change sets on an existing `market`. Every
+/// field is optional: `None` leaves that setting as it is. A change that would
+/// break an invariant of the market (for example `mm_bps > im_bps`) is refused
+/// with `ExecError::InvalidMarketConfig`. A market's identity and kind are not
+/// settings and never change.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarketSettingsChange {
     pub market: MarketId,
+    /// New taker fee in basis points. `None` = leave unchanged.
     #[serde(default)]
     pub taker_fee_bps: Option<u32>,
+    /// New maker fee in basis points. `None` = leave unchanged.
     #[serde(default)]
     pub maker_fee_bps: Option<u32>,
+    /// New max funding rate cap in basis points per interval, bounded to
+    /// 3,000 bps (30%). `None` = leave unchanged. Setting to 0 forces the
+    /// computed funding rate to zero; `funding_interval_ms = 0` disables the
+    /// funding schedule.
     #[serde(default)]
     pub max_funding_rate_bps: Option<u32>,
+    /// New funding interval in ms. `None` = leave unchanged.
     #[serde(default)]
     pub funding_interval_ms: Option<u64>,
+    /// New per-account position cap in contracts. `None` = leave
+    /// unchanged. Setting to 0 disables the cap.
     #[serde(default)]
     pub max_position_size: Option<u64>,
+    /// New default order TTL in milliseconds. `None` = leave
+    /// unchanged. Setting to 0 disables auto-cancel sweeps for this
+    /// market. Recommended: 60_000 (1 minute) for perpetuals, longer for
+    /// conditionals whose market makers re-quote less often. Without it,
+    /// orphaned orders can pile up and lock initial margin; see
+    /// `run_order_expiry`.
     #[serde(default)]
     pub default_ttl_ms: Option<u64>,
+    /// Set the reserved net-delta flag on this market.
+    /// `None` = leave unchanged.
+    ///
+    /// The flag grants no relief under the launch margin rule; it is kept
+    /// so admin updates retain their wire shape. See
+    /// `MarketConfig::net_delta_margin`.
     #[serde(default)]
     pub net_delta_margin: Option<bool>,
+    /// Tick size in micro-USDC. `None` = leave unchanged. Setting to 0
+    /// disables the tick check (any price accepted).
     #[serde(default)]
     pub tick_size: Option<u64>,
+    /// Lot size in contracts. `None` = leave unchanged. Setting to 0
+    /// disables the lot check (any quantity accepted).
     #[serde(default)]
     pub lot_size: Option<u64>,
+    /// Primary oracle signer for this market. `None` = leave unchanged.
+    /// `Some(addr)` sets the primary to `addr`.
+    ///
+    /// Wire-format note: msgpack via rmp-serde collapses `Option<Option<T>>`
+    /// in positional arrays — both `None` and `Some(None)` encode as `nil`,
+    /// so we can't distinguish "leave alone" from "clear" with bare option
+    /// nesting. To clear the primary without re-creating the market, send
+    /// `Some([0u8; 20])` — the engine treats the all-zero address as a
+    /// "clear primary" sentinel (mirrors the `FEE_OVERRIDE_REVERT_SENTINEL`
+    /// pattern). Real signer addresses are derived from
+    /// keccak256 of an Ed25519 public key, which collides with the all-zero
+    /// address only with negligible probability — safe to use as a sentinel.
+    ///
+    /// Alternative: setting `oracle_staleness_ms = 0` disables the gate
+    /// entirely (any authorized oracle accepted) without disturbing the
+    /// primary slot — useful when you want to suspend the gate temporarily.
     #[serde(default)]
     pub primary_oracle_signer: Option<[u8; 20]>,
+    /// Oracle staleness threshold in ms. `None` = leave unchanged.
+    /// Only consulted when `primary_oracle_signer` is set; see
+    /// `MarketConfig::oracle_staleness_ms`.
     #[serde(default)]
     pub oracle_staleness_ms: Option<u64>,
+    /// New mark-source mode. `None` = leave unchanged.
+    /// `Some(MarkSourceMode::Median)` opts the market into the
+    /// multi-source median path. Has no effect on prediction binaries and
+    /// conditionals, which always mark off their book's EWMA.
+    ///
+    /// Flipping `OracleOnly -> Median` on a live market that has a thin or
+    /// absent book returns oracle-only at the floor, the same value as
+    /// before, until the book is liquid enough to pass the spread guard.
     #[serde(default)]
     pub mark_source_mode: Option<MarkSourceMode>,
+    /// New thin-book spread cap in bps for the median guard.
+    /// `None` = leave unchanged. `Some(0)` resets
+    /// to the built-in default `DEFAULT_MAX_MARK_SPREAD_BPS` (100 bps).
+    /// Ignored on a perpetual unless `mark_source_mode` is `Median`. On a
+    /// conditional it caps the impact spread; `Some(0)` resets it to
+    /// `DEFAULT_CONDITIONAL_MAX_IMPACT_SPREAD_BPS` (500 bps).
     #[serde(default)]
     pub max_mark_spread_bps: Option<u32>,
+    /// Max age (ms) for a composite-CEX price update
+    /// before it's excluded from the median. `None` = leave unchanged.
+    /// `Some(0)` resets to the built-in default
+    /// `DEFAULT_CEX_COMPOSITE_STALENESS_MS` (30s). Ignored unless
+    /// `mark_source_mode` is `Median` and the market has at least
+    /// one composite update.
     #[serde(default)]
     pub cex_composite_staleness_ms: Option<u64>,
+    /// Replace the rolling-volume fee-tier table. `None` = leave
+    /// unchanged. `Some([])` clears the table and returns the market to
+    /// flat `taker_fee_bps` / `maker_fee_bps` pricing. Non-empty tables
+    /// must start at volume 0 and have strictly increasing thresholds.
     #[serde(default)]
     pub fee_tiers: Option<Vec<FeeTier>>,
+    /// New initial margin ratio in basis points. `None` = leave unchanged.
+    /// Governed increases and decreases apply on the next check. The paired
+    /// effective rates must satisfy `0 < mm_bps <= im_bps <= 10_000`.
     #[serde(default)]
     pub im_bps: Option<u32>,
+    /// New maintenance margin ratio in basis points. `None` = leave unchanged.
+    /// Must satisfy `0 < mm_bps <= im_bps` after any paired IM update.
+    /// An unresolved conditional may not fall below its underlying's MM;
+    /// an underlying may not rise above any unresolved attached conditional.
     #[serde(default)]
     pub mm_bps: Option<u32>,
+    /// New aggregate open-interest cap in contracts. `None` = leave
+    /// unchanged. `0` is refused.
     #[serde(default)]
     pub max_open_interest: Option<u64>,
+    /// New impact notional Q for a conditional, in microUSDC. `None` = leave
+    /// unchanged. `0` is refused, as is any value on another kind of market.
     #[serde(default)]
     pub impact_notional: Option<u64>,
+    /// New funding dead-band half-width, at most 3,000 bps. `None` = leave unchanged.
+    /// Required, so an older, shorter payload cannot decode with its fields shifted.
     pub funding_dead_band_bps: Option<FundingDeadBandBps>,
+    /// New funding interest leg, at most ±3,000 bps per 8h. `None` = leave unchanged.
     pub funding_interest_rate: Option<FundingInterestRate>,
-}
-
-impl UpdateMarketFees {
-    /// The settings this action changes, without the key that signs it.
-    pub fn into_change(self) -> MarketSettingsChange {
-        // Every field is named, so a field added to `UpdateMarketFees` does
-        // not compile until it is placed in the change.
-        let UpdateMarketFees {
-            market,
-            signer: _,
-            taker_fee_bps,
-            maker_fee_bps,
-            max_funding_rate_bps,
-            funding_interval_ms,
-            max_position_size,
-            default_ttl_ms,
-            net_delta_margin,
-            tick_size,
-            lot_size,
-            primary_oracle_signer,
-            oracle_staleness_ms,
-            mark_source_mode,
-            max_mark_spread_bps,
-            cex_composite_staleness_ms,
-            fee_tiers,
-            im_bps,
-            mm_bps,
-            max_open_interest,
-            impact_notional,
-            funding_dead_band_bps,
-            funding_interest_rate,
-        } = self;
-        MarketSettingsChange {
-            market,
-            taker_fee_bps,
-            maker_fee_bps,
-            max_funding_rate_bps,
-            funding_interval_ms,
-            max_position_size,
-            default_ttl_ms,
-            net_delta_margin,
-            tick_size,
-            lot_size,
-            primary_oracle_signer,
-            oracle_staleness_ms,
-            mark_source_mode,
-            max_mark_spread_bps,
-            cex_composite_staleness_ms,
-            fee_tiers,
-            im_bps,
-            mm_bps,
-            max_open_interest,
-            impact_notional,
-            funding_dead_band_bps,
-            funding_interest_rate,
-        }
-    }
-}
-
-#[cfg(test)]
-#[allow(clippy::expect_used)]
-mod tests {
-    use super::*;
-
-    /// The encoding of a `signer` field.
-    #[derive(Serialize)]
-    struct Signer(#[serde(with = "crate::wire_bytes")] [u8; 20]);
-
-    /// A MessagePack array16 header for `len` elements.
-    fn array16(len: u16) -> Vec<u8> {
-        let mut header = vec![0xdc];
-        header.extend_from_slice(&len.to_be_bytes());
-        header
-    }
-
-    /// A change encodes as its action with the `signer` element taken out:
-    /// same fields, same order, same encoding. Every field holds a distinct
-    /// value, so a field placed in the wrong slot changes the bytes.
-    #[test]
-    fn a_change_encodes_as_its_action_without_the_signer() {
-        let update = UpdateMarketFees {
-            market: 7,
-            signer: [0xEE; 20],
-            taker_fee_bps: Some(1),
-            maker_fee_bps: Some(2),
-            max_funding_rate_bps: Some(3),
-            funding_interval_ms: Some(4),
-            max_position_size: Some(5),
-            default_ttl_ms: Some(6),
-            net_delta_margin: Some(true),
-            tick_size: Some(8),
-            lot_size: Some(9),
-            primary_oracle_signer: Some([0x0A; 20]),
-            oracle_staleness_ms: Some(11),
-            mark_source_mode: Some(MarkSourceMode::Median),
-            max_mark_spread_bps: Some(13),
-            cex_composite_staleness_ms: Some(14),
-            fee_tiers: Some(vec![FeeTier {
-                min_30d_volume_micro_usdc: 0,
-                maker_fee_tenth_bps: -15,
-                taker_fee_tenth_bps: 15,
-            }]),
-            im_bps: Some(16),
-            mm_bps: Some(17),
-            max_open_interest: Some(18),
-            impact_notional: Some(19),
-            funding_dead_band_bps: Some(FundingDeadBandBps(20)),
-            funding_interest_rate: Some(FundingInterestRate(-21)),
-        };
-        let action = rmp_serde::to_vec(&update).expect("the action encodes");
-        let change = rmp_serde::to_vec(&update.clone().into_change()).expect("the change encodes");
-
-        let market = rmp_serde::to_vec(&update.market).expect("the market encodes");
-        let signer = rmp_serde::to_vec(&Signer(update.signer)).expect("the signer encodes");
-        let head = [array16(23), market.clone(), signer].concat();
-        assert!(
-            action.starts_with(&head),
-            "the action is its 23 fields, market then signer first"
-        );
-        let rest = action
-            .get(head.len()..)
-            .expect("the action has fields after the signer");
-        assert_eq!(change, [array16(22), market, rest.to_vec()].concat());
-    }
 }

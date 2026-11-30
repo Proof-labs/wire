@@ -216,12 +216,10 @@ pub struct AccountStateInfo {
     pub positions: Vec<Position>,
 }
 
-/// The operator-authorization sets as concatenated addresses (#422 / #318):
-/// the relayer and oracle presence sets and the custody and market-parameters
-/// capability sets; `cex_composite` and `scheduled_ops` are retired and always
-/// empty. Read-only
-/// audit surface — until now the allowlists could only be membership-tested,
-/// never enumerated.
+/// The operator-authorization sets as concatenated addresses: the relayer
+/// and oracle presence sets and the custody capability set;
+/// `cex_composite`, `market_params` and `scheduled_ops` are retired and
+/// always empty. A read-only audit surface that enumerates the allowlists.
 #[derive(Serialize, Deserialize)]
 pub struct AuthoritiesSnapshot {
     pub relayer: Vec<SignerAddress>,

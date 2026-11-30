@@ -149,7 +149,6 @@ fn folded_events() -> Vec<Event> {
             primary_oracle_signer: SIGNER,
             oracle_staleness_ms: 30_000,
             max_open_interest: 50_000_000,
-            signer: Some(SIGNER),
             impact_notional: 0,
             max_mark_spread_bps: 200,
             funding_dead_band_bps: Some(FundingDeadBandBps(10)),
@@ -231,7 +230,6 @@ fn folded_events() -> Vec<Event> {
             maker_fee_bps: 2,
             funding_interval_ms: 3_600_000,
             max_funding_rate_bps: 100,
-            signer: Some(SIGNER),
         },
         Event::PriceUpdated {
             market: MARKET,

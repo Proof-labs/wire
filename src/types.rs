@@ -121,11 +121,10 @@ pub enum Outcome {
 
 /// How the YES/NO outcome of an event is determined at its settlement
 /// time. Stored on [`EventInfo`] (and carried on [`CreateEvent`]).
-/// `RelayerAttested` is the legacy default —
-/// the resolver supplies the outcome and the engine trusts it. The two
-/// auto-resolve modes derive YES/NO from an on-chain oracle reading,
-/// turning the relayer-supplied `outcome` field into a verifiable assertion
-/// (the engine recomputes and rejects on mismatch).
+/// `QuorumAttested`, the default, leaves the outcome to the admin quorum's
+/// `SettleEvent`. The two auto-resolve modes derive YES/NO from an on-chain
+/// oracle reading, turning the resolver's `outcome` field into a verifiable
+/// assertion (the engine recomputes and rejects on mismatch).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, derive_more::Display)]
 pub enum EventOracleSource {
     /// Resolution determined by an underlying perp's oracle reading at
@@ -147,12 +146,12 @@ pub enum EventOracleSource {
         strike_price: u64,
         comparison: PriceComparison,
     },
-    /// Resolution by relayer attestation only — the legacy/default path.
-    /// The relayer-supplied `outcome` is taken at face value (still subject
-    /// to the existing relayer-allowlist signature check). Use for events
-    /// where there is no on-chain price (e.g. "did Apple announce X?").
-    #[display("relayer_attested")]
-    RelayerAttested,
+    /// No oracle rule: the admin quorum's `SettleEvent` names the outcome.
+    /// Use for events with no on-chain price (e.g. "did Apple announce X?").
+    /// Records stored under the variant's earlier name decode to it.
+    #[display("quorum_attested")]
+    #[serde(alias = "RelayerAttested")] // vocabulary-lint: allow
+    QuorumAttested,
 }
 
 /// Comparison operator used by the auto-resolve oracle modes.
@@ -373,7 +372,7 @@ pub struct EventInfo {
     /// Block timestamp when the event resolved (ms since epoch), 0 if unresolved.
     pub resolved_ms: u64,
     /// How the YES/NO outcome is determined. `None` (or absent) means
-    /// `RelayerAttested` — a signer supplies the outcome.
+    /// `QuorumAttested`: the admin quorum's `SettleEvent` names the outcome.
     #[serde(default)]
     pub oracle_source: Option<EventOracleSource>,
     /// Conditionals attached to this event, in attachment order. The list is
@@ -787,16 +786,15 @@ pub struct EmergencyActionRecord {
 /// Adding a variant changes the wire format; unknown variants fail decoding.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum AdminAction {
-    /// Creates a market. The embedded signer must be zero because governance
-    /// supplies the authorization.
+    /// Creates a market; governance supplies the authorization.
     CreateMarket(CreateMarket),
     /// Replaces the admin signer roster and approval threshold.
     UpdateAdminSignerRegistry(UpdateAdminSignerRegistry),
-    /// Creates a standalone event (2 binary books, no underlying). Same
-    /// zero-signer rule as `CreateMarket`.
+    /// Creates a standalone event (one prediction-binary book, no
+    /// underlying).
     CreateEvent(CreateEvent),
     /// Attaches a conditional (2 conditional-perp books on one underlying)
-    /// to an existing event. Same zero-signer rule as `CreateMarket`.
+    /// to an existing event.
     AttachConditional(AttachConditional),
     /// Two to `MAX_BATCH_ADMIN_ACTIONS` market-creation actions executed
     /// sequentially in ONE child overlay, so the whole batch lands
@@ -823,9 +821,9 @@ pub enum AdminAction {
     /// payload: the quorum-executed proposal is itself the authorization.
     UnpauseBridge,
     /// Adds and/or removes addresses in one operator-authority set — the
-    /// on-chain revocation and rotation path the relayer/oracle/composite
-    /// allowlists otherwise lack. Admitted only from the lineage's
-    /// authority-governance activation height.
+    /// on-chain revocation and rotation path the allowlists otherwise lack.
+    /// Admitted only from the lineage's authority-governance activation
+    /// height.
     UpdateAuthoritySet(UpdateAuthoritySet),
     /// Schedules (or reschedules) the pending protocol upgrade: the target
     /// height, the protocol version that must be staged, and the SHA-256 of
@@ -875,8 +873,7 @@ pub enum AdminAction {
     ExecInsuranceFund(ExecInsuranceFund),
     /// Replace explicit partial-margin offset eligibility and rates.
     SetMarginOffsetPolicy(SetMarginOffsetPolicy),
-    /// Writes (or replaces) the deposit limits on `ConfirmDeposit` and
-    /// `Deposit`: a per-deposit maximum and a protocol-wide
+    /// Writes (or replaces) the deposit limits on `Deposit`: a per-deposit maximum and a protocol-wide
     /// rolling-window cap. Either cap at 0 is off; absent configuration is
     /// both off.
     SetDepositLimit(SetDepositLimit),
@@ -1102,15 +1099,15 @@ pub struct SettleEvent {
 }
 
 /// Payload of [`AdminAction::SetDepositLimit`]: bounds on what
-/// `ConfirmDeposit` and `Deposit` may credit. Executing it
+/// `Deposit` may credit. Executing it
 /// replaces the stored configuration. Each cap is independent and 0 turns it off, so a
 /// chain that never executes this action credits exactly as before.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetDepositLimit {
-    /// Largest amount one `ConfirmDeposit` or `Deposit` may credit, in
+    /// Largest amount one `Deposit` may credit, in
     /// microUSDC. 0 disables the per-deposit maximum.
     pub per_deposit_max_micro_usdc: u64,
-    /// Most that all `ConfirmDeposit` and `Deposit` credits together may add
+    /// Most that all `Deposit` credits together may add
     /// inside any rolling span of `window_secs`, in microUSDC, across every
     /// account. 0 disables the window cap.
     pub window_cap_micro_usdc: u64,
@@ -1204,9 +1201,10 @@ pub struct SetOracleGuards {
 /// fails to decode rather than silently mis-targeting a set. The `#[repr(u8)]`
 /// discriminant is load-bearing for the presence-key bytes (`[prefix][cap]…`),
 /// not for the wire. `Oracle`/`Relayer` are the genesis-seeded presence sets;
-/// `Custody`/`MarketParams` are the capability sets. `CexComposite` and
+/// `Custody` is the capability set. `CexComposite`, `MarketParams` and
 /// `ScheduledOps` are retired: they stay here for decoding, the engine refuses
-/// any change naming them, and neither discriminant (2, 6) is ever reused.
+/// any change naming them, and none of their discriminants (2, 5, 6) is ever
+/// reused.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AuthorityDomain {
@@ -1271,9 +1269,9 @@ pub struct CancelUpgrade {
 /// structurally impossible rather than merely refused.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum AdminBatchItem {
-    /// Same rules as the singleton arm: all-zero inner signer.
+    /// Same rules as the singleton arm.
     CreateMarket(CreateMarket),
-    /// Same rules as the singleton arm: all-zero inner signer.
+    /// Same rules as the singleton arm.
     AttachConditional(AttachConditional),
 }
 
@@ -1343,7 +1341,7 @@ pub enum AdminActionType {
     ExecInsuranceFund = 26,
     /// Replaces the explicit partial-margin offset policy.
     SetMarginOffsetPolicy = 27,
-    /// Writes (or replaces) the `ConfirmDeposit` / `Deposit` per-deposit
+    /// Writes (or replaces) the `Deposit` per-deposit
     /// maximum and rolling-window cap. Both default off.
     SetDepositLimit = 28,
     /// Voids an event at a quorum-set Yes price.
@@ -2457,56 +2455,41 @@ pub struct ConfigureOraclePolicy {
     pub bundle: Vec<u8>,
 }
 
-/// Direct deposit — requires **relayer authorization**.
-///
-/// Previously described as "testing/internal" with no authorization check
-/// beyond `signer == owner`, which was an unauthenticated mint primitive:
-/// any signed user could credit themselves arbitrary balance
-/// (2026-04-23). The handler now requires
-/// `is_relayer_authorized(signer)`.
-///
-/// In production the primary deposit path is [`ConfirmDeposit`] (which
-/// additionally dedupes on a Solana tx signature). This direct action
-/// remains available to the relayer for test bootstraps and the unusual
-/// cases where no Solana sig exists (e.g. migration/genesis-adjacent
-/// credits). External callers must use [`ConfirmDeposit`] instead.
+/// Direct deposit: credits `owner` with no Solana transfer behind it and no
+/// de-duplication. The signer must be custody-authorized, the credit counts
+/// against the deposit limits, and every signer is refused (code 158) on a
+/// chain with an operator receipt registry, where only bridge operator votes
+/// (`VoteDeposit`) credit deposits. Kept for tooling such as the devnet faucet
+/// and for tests.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Deposit {
     #[serde(with = "crate::wire_bytes")]
     pub owner: [u8; 20],
     /// Amount in micro-USDC.
     pub amount: u64,
-    /// Relayer signer. Must be an authorized relayer; enforced by
-    /// `handle_deposit`. Added 2026-04-23.
+    /// The custody-authorized key that signs the credit.
     #[serde(default)]
     pub signer: [u8; 20],
 }
 
-/// Direct withdrawal — requires **relayer authorization**.
-///
-/// Previously described as "testing/internal" with no authorization check
-/// beyond `signer == owner`, which let any user debit their balance with
-/// no off-chain counterparty (a silent burn, 2026-04-23). The handler
-/// now requires `is_relayer_authorized(signer)`.
-///
-/// External users move funds out via the two-phase [`WithdrawRequest`] →
-/// relayer [`ConfirmWithdrawal`] path. This direct action remains
-/// available to the relayer for administrative adjustments (e.g.
-/// refunding a stuck position) and for integration tests.
+/// Direct withdrawal: debits `owner` with no Solana transfer behind it. The
+/// signer must be custody-authorized, the debit counts against the owner's
+/// withdrawal window and margin check, and every signer is refused (code 158)
+/// on a chain with an operator receipt registry. Users withdraw through
+/// [`WithdrawRequest`], which bridge operator votes settle.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Withdraw {
     #[serde(with = "crate::wire_bytes")]
     pub owner: [u8; 20],
     /// Amount in micro-USDC.
     pub amount: u64,
-    /// Relayer signer. Must be an authorized relayer; enforced by
-    /// `handle_withdraw`. Added 2026-04-23.
+    /// The custody-authorized key that signs the debit.
     #[serde(default)]
     pub signer: [u8; 20],
 }
 
-/// Admin action to register a market with its risk parameters.
-/// Requires relayer authorization (signer must be an authorized relayer).
+/// Payload of [`AdminAction::CreateMarket`]: a market and its risk
+/// parameters. The quorum that approves it is the authorization.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CreateMarket {
     pub market: MarketId,
@@ -2514,8 +2497,6 @@ pub struct CreateMarket {
     pub mm_bps: u32,
     pub taker_fee_bps: u32,
     pub maker_fee_bps: u32,
-    #[serde(with = "crate::wire_bytes")]
-    pub signer: [u8; 20],
     /// Funding interval in milliseconds. 0 = funding disabled.
     pub funding_interval_ms: u64,
     /// Maximum absolute funding rate in basis points per interval. Engine
@@ -2579,7 +2560,6 @@ impl Default for CreateMarket {
             mm_bps: 1667,
             taker_fee_bps: 5,
             maker_fee_bps: 2,
-            signer: [0u8; 20],
             funding_interval_ms: 60_000,
             max_funding_rate_bps: 3000,
             pool_id: 0,
@@ -2652,47 +2632,6 @@ impl DepositLocator {
         );
         suffix
     }
-}
-
-/// Relayer confirms an on-chain USDC deposit from Solana.
-/// Credits the derived internal account.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ConfirmDeposit {
-    #[serde(with = "crate::wire_bytes")]
-    pub owner: [u8; 20],
-    pub amount: u64,
-    /// Solana transaction signature (typically 64 bytes) for idempotency.
-    #[serde(with = "crate::wire_bytes::vec")]
-    pub solana_tx_sig: Vec<u8>,
-    #[serde(with = "crate::wire_bytes")]
-    pub signer: [u8; 20],
-    /// Instruction locator within the signature. Absent (`nil`) on
-    /// pre-locator wire bytes, which fall back to [`DepositLocator::LEGACY`].
-    #[serde(default)]
-    pub locator: Option<DepositLocator>,
-}
-
-/// Relayer confirms a USDC withdrawal was sent on Solana.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ConfirmWithdrawal {
-    pub withdrawal_id: u64,
-    /// Solana transaction signature (typically 64 bytes).
-    #[serde(with = "crate::wire_bytes::vec")]
-    pub solana_tx_sig: Vec<u8>,
-    #[serde(with = "crate::wire_bytes")]
-    pub signer: [u8; 20],
-}
-
-/// Relayer marks a withdrawal as permanently failed (e.g. Solana transfer
-/// rejected, destination account closed).  Refunds the debited balance
-/// back to the owner.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct FailWithdrawal {
-    pub withdrawal_id: u64,
-    /// Human-readable reason for the failure (for event logging).
-    pub reason: String,
-    #[serde(with = "crate::wire_bytes")]
-    pub signer: [u8; 20],
 }
 
 // ---------------------------------------------------------------------------
@@ -3517,7 +3456,7 @@ pub struct ParkedDeposit {
     pub parked_height: u64,
 }
 
-/// Why a Solana deposit was rejected by the relayer. Mirrors the small
+/// Why a Solana deposit was recorded as failed. Mirrors the small
 /// closed set of failure modes the bridge can detect off-chain — anything
 /// else falls under [`FailDepositReason::Other`] with a free-text reason
 /// in the action's `note` field.
@@ -3536,7 +3475,7 @@ pub enum FailDepositReason {
     /// Amount under the bridge's dust threshold; processing cost would
     /// exceed the deposit value.
     BelowMinimum,
-    /// Catch-all for relayer-side errors not covered above. Keep usage
+    /// Catch-all for bridge-side errors not covered above. Keep usage
     /// rare so the breakdown stays meaningful in metrics.
     Other,
 }
@@ -3550,38 +3489,6 @@ impl fmt::Display for FailDepositReason {
             FailDepositReason::Other => f.write_str("other"),
         }
     }
-}
-
-/// Relayer marks a Solana deposit signature as permanently failed.
-/// The user is NOT credited — they simply never see the deposit. The
-/// signature is recorded under a separate "failed" key so any future
-/// ConfirmDeposit OR FailDeposit referencing the same signature is a
-/// silent no-op (idempotent).
-///
-/// `solana_signature` uses `Vec<u8>` (not `[u8; 64]`) so the wire bytes
-/// are byte-for-byte identical to the matching `ConfirmDeposit.solana_tx_sig`
-/// — the deduplication relies on this identity. Solana sigs are typically
-/// 64 bytes; the engine does not currently length-validate but the
-/// gateway should reject anything else.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct FailDeposit {
-    /// Solana transaction signature, same bytes that the original
-    /// `ConfirmDeposit.solana_tx_sig` would carry. Lookup against the
-    /// processed-deposits set is byte-equality.
-    #[serde(with = "crate::wire_bytes::vec")]
-    pub solana_signature: Vec<u8>,
-    /// Structured reason for failure (for event-stream metrics + ops UX).
-    pub reason: FailDepositReason,
-    /// Authorized relayer signer (mirrors `ConfirmDeposit.signer`). The
-    /// envelope signer's derived address must equal this AND must be on
-    /// the relayer allowlist; otherwise `UnauthorizedRelayer`.
-    #[serde(with = "crate::wire_bytes")]
-    pub signer: [u8; 20],
-    /// Instruction locator within the signature, matching the failed
-    /// transfer's `ConfirmDeposit.locator`. Absent (`nil`) on pre-locator
-    /// wire bytes, which fall back to [`DepositLocator::LEGACY`].
-    #[serde(default)]
-    pub locator: Option<DepositLocator>,
 }
 
 /// Approve a delegate keypair ("agent wallet") to trade on the owner's behalf.
@@ -3638,7 +3545,7 @@ pub struct SubAccount {
 /// Create a standalone event: mints one prediction-binary book (EBY at
 /// `child_market_base`) under a new [`EventInfo`], with no
 /// underlying perp and no conditional legs yet (see [`AttachConditional`]).
-/// Requires relayer authorization; governed like `CreateMarket`.
+/// Payload of [`AdminAction::CreateEvent`]; the quorum is the authorization.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CreateEvent {
     pub event_id: EventId,
@@ -3651,9 +3558,7 @@ pub struct CreateEvent {
     pub resolution_window_ms: u64,
     pub taker_fee_bps: u32,
     pub maker_fee_bps: u32,
-    #[serde(with = "crate::wire_bytes")]
-    pub signer: [u8; 20],
-    /// How the outcome is determined. `None` => `RelayerAttested`.
+    /// How the outcome is determined. `None` => `QuorumAttested`.
     #[serde(default)]
     pub oracle_source: Option<EventOracleSource>,
     /// Off-chain event body text (not stored in consensus state).
@@ -3676,9 +3581,8 @@ pub struct CreateEvent {
 /// be attached, both child ids must be free, and `mm_bps` must be at least
 /// the underlying's, so a winner that passes maintenance margin holding the
 /// conditional passes it holding the perpetual it converts into. No funding
-/// fields: the
-/// conditional-perp books run no funding schedule. Governance-only, like
-/// `CreateEvent`: the inner signer is all-zero and the quorum authorizes.
+/// fields: the conditional-perp books run no funding schedule.
+/// Governance-only: the quorum authorizes.
 ///
 /// The two books join the underlying's insurance pool, as the underlying's
 /// own book does; there is no pool field. A resolution shortfall on either
@@ -3697,8 +3601,6 @@ pub struct AttachConditional {
     pub mm_bps: u32,
     pub taker_fee_bps: u32,
     pub maker_fee_bps: u32,
-    #[serde(with = "crate::wire_bytes")]
-    pub signer: [u8; 20],
     /// Open-interest cap for each of the two conditional-perp books, in the
     /// underlying's size scale; must be non-zero. Applied per book, as
     /// [`MarketConfig::max_open_interest`] is.
@@ -3719,169 +3621,14 @@ pub struct AttachConditional {
 /// when the account cannot take it (see [`ConversionFallbackReason`]); the
 /// losing book is voided. There is no Void. If any attached underlying has no
 /// such price, the whole resolution is refused and nothing is written.
-/// Authorized by the market-parameters key.
+/// Signed by an oracle key, for an event whose `MarketOracle` rule decides
+/// it; any other event settles through the admin quorum's `SettleEvent`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ResolveEvent {
     pub event_id: EventId,
     pub outcome: Outcome,
     #[serde(with = "crate::wire_bytes")]
     pub signer: [u8; 20],
-}
-
-/// Update a subset of `MarketConfig` fields on an existing market.
-/// Every tunable is `Option<T>` so the caller only supplies the fields
-/// they mean to change; `None` leaves the current value untouched.
-///
-/// This is the admin lever that lets us tighten the funding cap, set
-/// position limits, or calibrate fees on a live market — previously
-/// the only way to change those was a chain rebase, which surfaced on
-/// 2026-04-20 when we saw BTC funding spike to −1608 bps under the
-/// seed-time `max_funding_rate_bps = 3000` cap and had no way to
-/// dampen it without wiping state.
-///
-/// Requires relayer authorization, or the admin quorum through
-/// [`AdminAction::UpdateMarketFees`], whose change carries every field here
-/// but `signer`. Fields that would violate an invariant of the existing
-/// market (e.g. `mm_bps > im_bps`) are rejected with
-/// `ExecError::InvalidMarketConfig`.
-///
-/// Fields left intentionally immutable (not exposed here):
-///   * `market` — identity
-///   * `kind` — changing a market's kind would break the
-///     book's accounting model (perp vs conditional perp vs binary).
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
-pub struct UpdateMarketFees {
-    pub market: MarketId,
-    #[serde(with = "crate::wire_bytes")]
-    pub signer: [u8; 20],
-    /// New taker fee in basis points. `None` = leave unchanged.
-    #[serde(default)]
-    pub taker_fee_bps: Option<u32>,
-    /// New maker fee in basis points. `None` = leave unchanged.
-    #[serde(default)]
-    pub maker_fee_bps: Option<u32>,
-    /// New max funding rate cap in basis points per interval, bounded to
-    /// 3,000 bps (30%). `None` = leave unchanged. Setting to 0 forces the
-    /// computed funding rate to zero; `funding_interval_ms = 0` disables the
-    /// funding schedule.
-    #[serde(default)]
-    pub max_funding_rate_bps: Option<u32>,
-    /// New funding interval in ms. `None` = leave unchanged.
-    #[serde(default)]
-    pub funding_interval_ms: Option<u64>,
-    /// New per-account position cap in contracts. `None` = leave
-    /// unchanged. Setting to 0 disables the cap.
-    #[serde(default)]
-    pub max_position_size: Option<u64>,
-    /// New default order TTL in milliseconds. `None` = leave
-    /// unchanged. Setting to 0 disables auto-cancel sweeps for this
-    /// market. Operators tune this per-market via the relayer-signed
-    /// admin action; recommended: 60_000 (1 minute) for perps, longer
-    /// for conditionals whose MMs re-quote less often. Motivated
-    /// by the 2026-04-23 incident where alice's orphaned-order
-    /// backlog locked $6M IM against $2.9M equity and made the BTC
-    /// book permanently one-sided — see `run_order_expiry` docstring.
-    #[serde(default)]
-    pub default_ttl_ms: Option<u64>,
-    /// Set the reserved net-delta flag on this market.
-    /// `None` = leave unchanged.
-    ///
-    /// The flag grants no relief under the launch margin rule; it is kept
-    /// so admin updates retain their wire shape. See
-    /// `MarketConfig::net_delta_margin`.
-    #[serde(default)]
-    pub net_delta_margin: Option<bool>,
-    /// Tick size in micro-USDC. `None` = leave unchanged. Setting to 0
-    /// disables the tick check (any price accepted).
-    #[serde(default)]
-    pub tick_size: Option<u64>,
-    /// Lot size in contracts. `None` = leave unchanged. Setting to 0
-    /// disables the lot check (any quantity accepted).
-    #[serde(default)]
-    pub lot_size: Option<u64>,
-    /// Primary oracle signer for this market. `None` = leave unchanged.
-    /// `Some(addr)` sets the primary to `addr`.
-    ///
-    /// Wire-format note: msgpack via rmp-serde collapses `Option<Option<T>>`
-    /// in positional arrays — both `None` and `Some(None)` encode as `nil`,
-    /// so we can't distinguish "leave alone" from "clear" with bare option
-    /// nesting. To clear the primary without re-creating the market, send
-    /// `Some([0u8; 20])` — the engine treats the all-zero address as a
-    /// "clear primary" sentinel (mirrors the `FEE_OVERRIDE_REVERT_SENTINEL`
-    /// pattern). Real signer addresses are derived from
-    /// keccak256 of an Ed25519 public key, which collides with the all-zero
-    /// address only with negligible probability — safe to use as a sentinel.
-    ///
-    /// Alternative: setting `oracle_staleness_ms = 0` disables the gate
-    /// entirely (any authorized relayer accepted) without disturbing the
-    /// primary slot — useful when you want to suspend the gate temporarily.
-    #[serde(default)]
-    pub primary_oracle_signer: Option<[u8; 20]>,
-    /// Oracle staleness threshold in ms. `None` = leave unchanged.
-    /// Only consulted when `primary_oracle_signer` is set; see
-    /// `MarketConfig::oracle_staleness_ms`.
-    #[serde(default)]
-    pub oracle_staleness_ms: Option<u64>,
-    /// New mark-source mode. `None` = leave unchanged.
-    /// `Some(MarkSourceMode::Median)` opts the market into the
-    /// multi-source median path. Has no effect on impact-family
-    /// markets - those always read EWMA per the no-oracle-MTM redesign.
-    ///
-    /// Operational note: flipping `OracleOnly -> Median` on a live
-    /// market that has a thin or absent book returns oracle-only at
-    /// the floor - same value as the old path until the book is
-    /// liquid enough to pass the spread guard. Safe to roll out
-    /// per-market; no chain wipe.
-    #[serde(default)]
-    pub mark_source_mode: Option<MarkSourceMode>,
-    /// New thin-book spread cap in bps for the median guard.
-    /// `None` = leave unchanged. `Some(0)` resets
-    /// to the built-in default `DEFAULT_MAX_MARK_SPREAD_BPS` (100 bps).
-    /// Ignored on a perpetual unless `mark_source_mode` is `Median`. On a
-    /// conditional it caps the impact spread; `Some(0)` resets it to
-    /// `DEFAULT_CONDITIONAL_MAX_IMPACT_SPREAD_BPS` (500 bps).
-    #[serde(default)]
-    pub max_mark_spread_bps: Option<u32>,
-    /// Max age (ms) for a composite-CEX price update
-    /// before it's excluded from the median. `None` = leave unchanged.
-    /// `Some(0)` resets to the built-in default
-    /// `DEFAULT_CEX_COMPOSITE_STALENESS_MS` (30s). Ignored unless
-    /// `mark_source_mode` is `Median` and the market has at least
-    /// one composite update.
-    #[serde(default)]
-    pub cex_composite_staleness_ms: Option<u64>,
-    /// Replace the rolling-volume fee-tier table. `None` = leave
-    /// unchanged. `Some([])` clears the table and returns the market to
-    /// flat `taker_fee_bps` / `maker_fee_bps` pricing. Non-empty tables
-    /// must start at volume 0 and have strictly increasing thresholds.
-    #[serde(default)]
-    pub fee_tiers: Option<Vec<FeeTier>>,
-    /// New initial margin ratio in basis points. `None` = leave unchanged.
-    /// Governed increases and decreases apply on the next check. The paired
-    /// effective rates must satisfy `0 < mm_bps <= im_bps <= 10_000`.
-    #[serde(default)]
-    pub im_bps: Option<u32>,
-    /// New maintenance margin ratio in basis points. `None` = leave unchanged.
-    /// Must satisfy `0 < mm_bps <= im_bps` after any paired IM update.
-    /// An unresolved conditional may not fall below its underlying's MM;
-    /// an underlying may not rise above any unresolved attached conditional.
-    #[serde(default)]
-    pub mm_bps: Option<u32>,
-    /// New aggregate open-interest cap in contracts. `None` = leave
-    /// unchanged. `0` is refused.
-    ///
-    /// Appended at the tail to preserve positional wire compatibility.
-    #[serde(default)]
-    pub max_open_interest: Option<u64>,
-    /// New impact notional Q for a conditional, in microUSDC. `None` = leave
-    /// unchanged. `0` is refused, as is any value on another kind of market.
-    #[serde(default)]
-    pub impact_notional: Option<u64>,
-    /// New funding dead-band half-width, at most 3,000 bps. `None` = leave unchanged.
-    /// Required, so an older, shorter payload cannot decode with its fields shifted.
-    pub funding_dead_band_bps: Option<FundingDeadBandBps>,
-    /// New funding interest leg, at most ±3,000 bps per 8h. `None` = leave unchanged.
-    pub funding_interest_rate: Option<FundingInterestRate>,
 }
 
 /// Per-account fee override. Stored at
@@ -3908,75 +3655,9 @@ pub struct AccountFeeOverride {
     pub maker_fee_bps: u32,
 }
 
-/// Set (or overwrite) an account's per-account fee override.
-/// Signed by one market-settings key, and only on a chain without an admin
-/// signer registry: once the registry exists it is refused with
-/// `AdminActionRequiresProposal`, and the change goes through the admin
-/// quorum's [`AdminAction::SetAccountFeeOverride`].
-///
-/// Both `taker_fee_bps` and `maker_fee_bps` must be in
-/// `[0, 10_000]`, except for `FEE_OVERRIDE_REVERT_SENTINEL`
-/// (`u32::MAX`), which reverts that side to the market's base fee at
-/// fill time. Other out-of-range values are rejected with
-/// `FeeBpsOutOfRange`.
-///
-/// To "clear" an existing override, set both fee fields to
-/// `FEE_OVERRIDE_REVERT_SENTINEL`; partial reverts set only the side
-/// that should fall back to the market base.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct SetAccountFeeOverride {
-    /// Account to override fees for. 20-byte address.
-    #[serde(with = "crate::wire_bytes")]
-    pub account: [u8; 20],
-    /// New taker fee in basis points (0..10_000), or
-    /// `FEE_OVERRIDE_REVERT_SENTINEL` to revert taker fills to market base.
-    pub taker_fee_bps: u32,
-    /// New maker fee in basis points (0..10_000), or
-    /// `FEE_OVERRIDE_REVERT_SENTINEL` to revert maker fills to market base.
-    pub maker_fee_bps: u32,
-    /// Authorized relayer signer. Must equal the envelope's derived
-    /// owner and be on the relayer allowlist.
-    #[serde(with = "crate::wire_bytes")]
-    pub signer: [u8; 20],
-    /// Replay-guard sequence. The engine tracks the highest
-    /// accepted `seq` per `account`; the next call must satisfy
-    /// `cmd.seq > stored_seq` or it is rejected with
-    /// `FeeOverrideStaleSeq`. The first call against a fresh account
-    /// (stored seq = 0) accepts any `seq >= 1`. The seq advances on
-    /// the no-op path too (identical override) so stale replays stay
-    /// rejected even when the value didn't change.
-    ///
-    /// Appended at the end of the struct so absent-on-the-wire decodes
-    /// as `0` (rmp-serde default for `u64`); the handler then rejects
-    /// `seq == 0` against any stored seq, surfacing legacy callers
-    /// loudly rather than silently accepting them. This breaks the
-    /// unreleased-branch wire format intentionally — landing the
-    /// guard before mainnet is the whole point.
-    pub seq: u64,
-}
-
-impl SetAccountFeeOverride {
-    /// The change this action makes, without the key that signed it.
-    pub fn into_change(self) -> AccountFeeOverrideChange {
-        let SetAccountFeeOverride {
-            account,
-            taker_fee_bps,
-            maker_fee_bps,
-            signer: _,
-            seq,
-        } = self;
-        AccountFeeOverrideChange {
-            account,
-            taker_fee_bps,
-            maker_fee_bps,
-            seq,
-        }
-    }
-}
-
-/// Payload of [`AdminAction::SetAccountFeeOverride`]: every field of
-/// [`SetAccountFeeOverride`] but its `signer`, in the same order and with the
-/// same meaning, since the quorum is the authorization.
+/// Payload of [`AdminAction::SetAccountFeeOverride`]: an account's taker and
+/// maker fee, which replace the market's base fees on that side of every
+/// later fill the account takes part in. The quorum is the authorization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountFeeOverrideChange {
     /// Account whose fees change. 20-byte address.
@@ -4440,11 +4121,6 @@ pub enum Event {
         maker_fee_bps: u32,
         funding_interval_ms: u64,
         max_funding_rate_bps: u32,
-        /// Address that signed the action. `None` when the market was
-        /// created by governance execution, which has no single signer —
-        /// the approving roster is carried by the surrounding proposal
-        /// events.
-        signer: Option<[u8; 20]>,
     },
     /// Admin updated one or more tunable fields on an existing market.
     /// Event carries the FULL post-update set of mutable fields so
@@ -4472,14 +4148,13 @@ pub enum Event {
         // `primary_oracle_signer` is flattened to `[u8; 20]`: all-zero
         // bytes mean "no primary signer set". The derive now carries
         // `Option<[u8; N]>` (absence writes an empty attribute), so this
-        // field could follow `signer` off the sentinel — a wire change for
-        // an existing attribute, so not folded into this one.
+        // field could leave the sentinel — a wire change for an existing
+        // attribute, so not folded into this one.
         tick_size: u64,
         lot_size: u64,
         primary_oracle_signer: [u8; 20],
         oracle_staleness_ms: u64,
         max_open_interest: u64,
-        signer: Option<[u8; 20]>,
         #[serde(default)]
         impact_notional: u64,
         #[serde(default)]
@@ -4497,7 +4172,6 @@ pub enum Event {
         account: [u8; 20],
         taker_fee_bps: u32,
         maker_fee_bps: u32,
-        signer: Option<[u8; 20]>,
     },
     /// A standalone event was created: one prediction-binary book under a
     /// new [`EventInfo`], no underlying perp.
@@ -4684,7 +4358,8 @@ pub enum Event {
         solana_tx_sig: Vec<u8>,
         signer: Option<[u8; 20]>,
     },
-    /// Relayer rejected a Solana deposit transfer. The user was NOT
+    /// A Solana deposit transfer was recorded as failed (emitted by earlier
+    /// engines; decoded for history). The user was NOT
     /// credited; the engine records a `(signature, locator)` dedup marker
     /// in state, so any subsequent `ConfirmDeposit`/`FailDeposit` for that
     /// same transfer is a silent no-op. The event itself carries only the
@@ -5170,7 +4845,7 @@ pub enum Event {
     },
     /// A registry member voted to credit one observed deposit. Emitted per
     /// accepted vote; the credit itself lands at the threshold via
-    /// `DepositConfirmed` (signer `None` — a quorum, not a relayer).
+    /// `DepositConfirmed` (signer `None`: a quorum, not one key).
     DepositVoteRecorded {
         /// The observed Solana transfer signature the votes are about.
         solana_tx_sig: TxSignature,
@@ -5751,14 +5426,6 @@ pub enum ExecError {
     /// The emergency arm was retired: historical executions replay
     /// unchanged, current-height submissions fail closed.
     EmergencyActionRetired,
-    /// A registry-gated admin action was submitted directly while the
-    /// signer registry exists: for those actions the legacy path is
-    /// closed and the proposal path is the only way — even for an
-    /// authorized relayer. Raised by `CreateMarket` and `UpdateMarketFees`
-    /// whenever a registry exists; `CreateEvent` and `AttachConditional` have
-    /// no direct path at all. Other relayer-gated actions do not consult the
-    /// registry and never raise this.
-    AdminActionRequiresProposal,
     /// A proposed or applied signer roster violates the registry
     /// invariants (threshold bounds, sorted duplicate-free members,
     /// roster size, version headroom). Fails before any mutation.
@@ -5827,17 +5494,10 @@ pub enum ExecError {
         amount: u64,
         min: u64,
     },
-    /// A retired legacy relayer terminal
-    /// (`ConfirmWithdrawal` / `FailWithdrawal`) was submitted at or above the
-    /// receipt cutover. Rejected as a normal failed action (bytes absorbed,
-    /// nonce burned). The reverse case — an operator-receipt terminal below
-    /// the cutover — is NOT this error: it is skipped byte-identically to the
-    /// pre-upgrade binary's decode failure (`DecodeError`, code 1), because
-    /// any observable difference from that binary would fork a mixed fleet.
-    WithdrawalTerminalGated(String),
     /// Catch-all for unexpected runtime failures (code 255).
     InternalError(String),
-    UnauthorizedRelayer,
+    /// The signer is not on the key list this action requires (code 13).
+    UnauthorizedSigner,
     WithdrawalNotFound(u64),
     WithdrawalAlreadyProcessed(u64),
     /// Solana tx signature has already been used (idempotency guard).
@@ -6238,6 +5898,14 @@ pub enum ExecError {
     AuthorityDomainRetired {
         domain: AuthorityDomain,
     },
+    /// A direct `Deposit` or `Withdraw` on a chain with an operator receipt
+    /// registry: there only bridge operator votes move money in and out.
+    DirectCustodyClosed,
+    /// A `ResolveEvent` for an event no `MarketOracle` rule decides: it
+    /// settles only through the admin quorum's `SettleEvent` or `VoidEvent`.
+    EventSettlesByQuorum {
+        event_id: EventId,
+    },
 }
 
 impl ExecError {
@@ -6259,7 +5927,7 @@ impl ExecError {
             ExecError::InsufficientBalance => 11,
             ExecError::InsufficientMargin => 12,
             ExecError::StateCorruption(_) => 10,
-            ExecError::UnauthorizedRelayer => 13,
+            ExecError::UnauthorizedSigner => 13,
             ExecError::WithdrawalNotFound(_) => 14,
             ExecError::WithdrawalAlreadyProcessed(_) => 15,
             ExecError::DuplicateDeposit => 16,
@@ -6328,13 +5996,15 @@ impl ExecError {
             ExecError::EmergencyRateLimited { .. } => 67,
             ExecError::EmergencyGlobalRateLimited { .. } => 68,
             ExecError::EmergencyActionRetired => 69,
-            ExecError::AdminActionRequiresProposal => 70,
+            // 70 was AdminActionRequiresProposal, retired with the single-key
+            // admin routes; never reassigned.
             ExecError::InvalidAdminRegistry(_) => 71,
             ExecError::BridgeReceiptRegistryInactive => 72,
             ExecError::BridgeReceiptInvalid(_) => 73,
             ExecError::BridgeReceiptMismatch(_) => 74,
             ExecError::WithdrawalBelowMinimum { .. } => 75,
-            ExecError::WithdrawalTerminalGated(_) => 76,
+            // 76 was WithdrawalTerminalGated, retired with the single-signer
+            // bridge terminals; never reassigned.
             // First of the 77-81 block reserved for oracle-policy errors.
             ExecError::SubAccountNotFound => 83,
             ExecError::SubAccountAlreadyExists => 84,
@@ -6404,6 +6074,8 @@ impl ExecError {
             ExecError::PayoutRecordedForAnotherWithdrawal { .. } => 154,
             ExecError::MarketSettingsChanged { .. } => 155,
             ExecError::AuthorityDomainRetired { .. } => 157,
+            ExecError::DirectCustodyClosed => 158,
+            ExecError::EventSettlesByQuorum { .. } => 159,
             ExecError::InternalError(_) => 255,
         }
     }
@@ -6474,8 +6146,7 @@ impl ExecError {
             }
             ExecError::InvalidAdminAction(_) => {
                 "The inner admin or emergency action failed validation: unknown or not-admitted \
-                 arm, non-zero inner signer on a governance-authorized action, or an out-of-bounds \
-                 field."
+                 arm, or an out-of-bounds field."
             }
             ExecError::AdminActionTooLarge { .. } => {
                 "The canonical inner action encoding exceeds MAX_ADMIN_ACTION_BYTES; the proposal \
@@ -6508,11 +6179,6 @@ impl ExecError {
             ExecError::EmergencyActionRetired => {
                 "This emergency arm was retired at a protocol boundary. Historical executions \
                  replay unchanged; new submissions of the arm fail closed."
-            }
-            ExecError::AdminActionRequiresProposal => {
-                "The admin signer registry exists, so this registry-gated admin action is \
-                 proposal-only: its direct path is closed even for an authorized relayer. \
-                 Submit it as a governance proposal instead."
             }
             ExecError::InvalidAdminRegistry(_) => {
                 "The proposed signer roster violates the registry invariants: threshold in \
@@ -6571,15 +6237,10 @@ impl ExecError {
                  Display and log; capacity returns gradually as in-window outflows age out."
             }
             ExecError::DepositLimitExceeded { .. } => {
-                "The ConfirmDeposit or Deposit would credit more than the governance-set deposit \
+                "The Deposit would credit more than the governance-set deposit \
                  limits allow: either the per-deposit maximum, or the protocol-wide cap on deposits \
                  credited inside the rolling window. The amount, the cap, and (for the window cap) the \
                  moment the oldest in-window credit ages out are on the error's Display and log."
-            }
-            ExecError::WithdrawalTerminalGated(_) => {
-                "A retired single-signer bridge terminal (ConfirmWithdrawal / FailWithdrawal / \
-                 ConfirmDeposit / FailDeposit) was submitted; registry votes settle withdrawals \
-                 and credit deposits."
             }
             ExecError::SubAccountNotFound => {
                 "No sub-account exists in the registry for the given master address and sub-account id."
@@ -6606,9 +6267,8 @@ impl ExecError {
                 "Catch-all for unexpected runtime failures (panics caught by the FFI boundary, etc.). \
                  Treat as a server bug."
             }
-            ExecError::UnauthorizedRelayer => {
-                "Tx is a relayer-only action (oracle update, funding tick, deposit confirmation, etc.) \
-                 but the signer is not registered as an authorized relayer."
+            ExecError::UnauthorizedSigner => {
+                "The signer is not on the key list this action requires. Sign with a key on that list."
             }
             ExecError::WithdrawalNotFound(_) => {
                 "Withdrawal ID does not exist or has already been claimed/refunded."
@@ -6849,7 +6509,13 @@ impl ExecError {
                 "A quorum UpdateMarketFees names a settings sequence its market is not at, as when the settings changed after the proposal was made. Re-read the market's settings_sequence and propose the change again."
             }
             ExecError::AuthorityDomainRetired { .. } => {
-                "UpdateAuthoritySet names a retired authority list (composite feeder or scheduled operations). No action reads either list; nothing was written."
+                "UpdateAuthoritySet names a retired authority list (composite feeder, market parameters or scheduled operations). No action reads it; nothing was written."
+            }
+            ExecError::DirectCustodyClosed => {
+                "A direct Deposit or Withdraw on a chain with an operator receipt registry, where only bridge operator votes move money. Deposit through the bridge; withdraw with WithdrawRequest."
+            }
+            ExecError::EventSettlesByQuorum { .. } => {
+                "ResolveEvent for an event no MarketOracle rule decides. Settle it through the admin quorum's SettleEvent or VoidEvent."
             }
             ExecError::LiquidationRefused(_) => {
                 "A liquidation attempt was refused (a changed position, a malformed book or an unavailable reference) and kept no writes; the event's refusal names why."
@@ -6919,7 +6585,7 @@ impl fmt::Display for ExecError {
             ExecError::InsufficientBalance => write!(f, "insufficient balance"),
             ExecError::InsufficientMargin => write!(f, "insufficient margin"),
             ExecError::StateCorruption(msg) => write!(f, "state corruption: {msg}"),
-            ExecError::UnauthorizedRelayer => write!(f, "unauthorized relayer signer"),
+            ExecError::UnauthorizedSigner => write!(f, "unauthorized signer"),
             ExecError::AdminGovernanceInactive => {
                 write!(f, "admin governance inactive: no signer registry exists")
             }
@@ -6964,9 +6630,6 @@ impl fmt::Display for ExecError {
                 "emergency rate limited: max {max} chain-wide per {window_ms} ms"
             ),
             ExecError::EmergencyActionRetired => write!(f, "emergency arm retired"),
-            ExecError::AdminActionRequiresProposal => {
-                write!(f, "admin action requires a governance proposal")
-            }
             ExecError::InvalidAdminRegistry(reason) => {
                 write!(f, "invalid admin registry: {reason}")
             }
@@ -7292,9 +6955,6 @@ impl fmt::Display for ExecError {
             ExecError::OwnerPendingWithdrawalsFull { cap } => {
                 write!(f, "owner holds the most pending withdrawals ({cap})")
             }
-            ExecError::WithdrawalTerminalGated(msg) => {
-                write!(f, "withdrawal terminal gated by receipt cutover: {msg}")
-            }
             ExecError::SubAccountNotFound => {
                 write!(f, "sub-account not found in registry")
             }
@@ -7406,6 +7066,15 @@ impl fmt::Display for ExecError {
             ExecError::AuthorityDomainRetired { domain } => {
                 write!(f, "authority domain {domain:?} is retired")
             }
+            ExecError::DirectCustodyClosed => write!(
+                f,
+                "direct deposit and withdrawal are closed: bridge operators vote"
+            ),
+            ExecError::EventSettlesByQuorum { event_id } => write!(
+                f,
+                "event {} has no oracle rule and settles by the admin quorum",
+                event_id.0
+            ),
             ExecError::InternalError(msg) => write!(f, "internal error: {msg}"),
         }
     }
@@ -7420,20 +7089,18 @@ pub mod prelude {
         AccountFeeOverride, Action, AmendOrder, ApproveAgent, AtomicBasketLeg, AtomicBasketOrder,
         AttachConditional, AttachedConditional, Branch, CancelAllOrders, CancelClientOrder,
         CancelClientOrders, CancelOrder, CancelOrders, CancelReason, CancelReplaceOrder,
-        CancelTarget, ConfirmDeposit, ConfirmWithdrawal, CreateMarket, CreateSubAccount, Deposit,
-        DepositLocator, Event, EventOracleSource, EventStatus, ExecError, ExecuteTriggers,
-        FailDeposit, FailWithdrawal, FillId, FundingSkipReason, LiquidateAccounts, MarkSourceMode,
-        MarketConfig, MarketId, MarketKind, MarketOracleGuards, OpenInterest,
-        OperatorReceiptRegistry, OracleRejectReason, Order, OrderCancellation, OrderCancellations,
-        OrderEntry, OrderId, OrderKind, OrderPlacement, OrderPlacements, Outcome,
-        PendingTriggerDiscardReason, PlaceOrder, PlaceOrders, PlacementOutcome, Position,
-        ResolveEvent, RevokeAgent, SetAccountFeeOverride, SetUserMarketLeverage, Side, SubAccount,
-        SubAccountTransfer, TimeInForce, TriggerRef, TxContext, UpdateMarketFees, Withdraw,
-        WithdrawRequest, WithdrawalReceiptSidecar, WithdrawalRecord, WithdrawalStatus,
-        BINARY_PRICE_MAX, DEFAULT_CEX_COMPOSITE_STALENESS_MS, DEFAULT_MAX_MARK_SPREAD_BPS,
-        DEFAULT_MAX_ORACLE_DEVIATION_BPS, DEFAULT_STALE_LAST_GOOD_HARD_CAP_FACTOR,
-        MARK_MIN_BOOK_NOTIONAL_UUSDC, PREDICTION_BINARY_LOT_SIZE, PREDICTION_BINARY_SZ_DECIMALS,
-        PREDICTION_BINARY_TICK_SIZE,
+        CancelTarget, CreateMarket, CreateSubAccount, Deposit, DepositLocator, Event,
+        EventOracleSource, EventStatus, ExecError, ExecuteTriggers, FillId, FundingSkipReason,
+        LiquidateAccounts, MarkSourceMode, MarketConfig, MarketId, MarketKind, MarketOracleGuards,
+        OpenInterest, OperatorReceiptRegistry, OracleRejectReason, Order, OrderCancellation,
+        OrderCancellations, OrderEntry, OrderId, OrderKind, OrderPlacement, OrderPlacements,
+        Outcome, PendingTriggerDiscardReason, PlaceOrder, PlaceOrders, PlacementOutcome, Position,
+        ResolveEvent, RevokeAgent, SetUserMarketLeverage, Side, SubAccount, SubAccountTransfer,
+        TimeInForce, TriggerRef, TxContext, Withdraw, WithdrawRequest, WithdrawalReceiptSidecar,
+        WithdrawalRecord, WithdrawalStatus, BINARY_PRICE_MAX, DEFAULT_CEX_COMPOSITE_STALENESS_MS,
+        DEFAULT_MAX_MARK_SPREAD_BPS, DEFAULT_MAX_ORACLE_DEVIATION_BPS,
+        DEFAULT_STALE_LAST_GOOD_HARD_CAP_FACTOR, MARK_MIN_BOOK_NOTIONAL_UUSDC,
+        PREDICTION_BINARY_LOT_SIZE, PREDICTION_BINARY_SZ_DECIMALS, PREDICTION_BINARY_TICK_SIZE,
     };
 }
 

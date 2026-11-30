@@ -187,7 +187,9 @@ pub enum ResolutionSource {
         strike_price: u64,
         comparison: PriceComparison,
     },
-    RelayerAttested,
+    /// Read under its earlier tag too, from a node that predates the rename.
+    #[serde(alias = "relayer_attested")] // vocabulary-lint: allow
+    QuorumAttested,
     #[serde(other)]
     Unknown,
 }

@@ -540,6 +540,10 @@ name = "condition_met_conversion"
 required-features = ["full"]
 
 [[test]]
+name = "quorum_attested_source"
+required-features = ["full"]
+
+[[test]]
 name = "settlement_fund_charged"
 required-features = ["full"]
 
