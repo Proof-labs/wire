@@ -1,5 +1,14 @@
 [package]
 name = "proof-wire"
+# Unreleased (BREAKING, Rust source only): BridgeReceiptV1.authorization_digest
+# is a WithdrawalAuthorizationDigest. Use WithdrawalAuthorizationV1::authorization_digest
+# to build receipts and as_bytes() to read the raw digest. The raw authorization
+# digest() method, receipt bytes, signing hash and digest Borsh bytes are unchanged.
+#
+# Unreleased: additive fixed-width bridge evidence for Paid and Cancelled
+# withdrawals after admission. The evidence, bridge::Slot and bridge::domains
+# build under `full` and `bridge`. No existing bytes change (MINOR).
+#
 # Unreleased: additive wire change (the receipt-limit read). New
 # query_v2::DepositReceiptLimit, the /v2/bridge/receipt-limit view of the
 # stored SetDepositReceiptLimit caps. No existing bytes change -> MINOR.

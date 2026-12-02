@@ -1061,22 +1061,26 @@ pub struct BridgePayoutConfig {
 }
 
 /// CU-06: one account's withdrawal-window usage, as a bounded rolling
-/// ledger. `entries` holds every outflow and refund whose timestamp is
-/// still inside the window, ascending by `at_ms`; the window's spend is
-/// their signed sum. Pruning on every touch keeps the record proportional
-/// to activity inside ONE window, and the entry count is additionally
-/// capped at [`MAX_WITHDRAWAL_WINDOW_ENTRIES`] so a dust-withdrawal pattern
-/// cannot grow state without bound (the below-minimum gate makes reaching
-/// the cap need a governance-set cap far above any sane value).
+/// ledger. `entries` holds every outflow whose timestamp is still inside
+/// the window, ascending by `at_ms`. The window's spend is the sum of the
+/// debits less any legacy credit, and a legacy credit offsets only debits
+/// that carry no withdrawal identifier. Pruning on every touch keeps the
+/// record proportional to activity inside ONE window, and the entry count
+/// is additionally capped at [`MAX_WITHDRAWAL_WINDOW_ENTRIES`] so a
+/// dust-withdrawal pattern cannot grow state without bound (the
+/// below-minimum gate makes reaching the cap need a governance-set cap far
+/// above any sane value).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WithdrawalUsageRecord {
     pub entries: Vec<WithdrawalOutflow>,
 }
 
-/// One window entry: an outflow (the `amount + fee` a request debited) or,
-/// with `credit` set, the refund of one terminal-refused withdrawal stamped
-/// at the outflow's own timestamp so the two age out together and a refund
-/// can never outlive (or exceed) the usage it returns.
+/// One window entry: an outflow (the `amount + fee` a request debited). In
+/// the engine's stored row, the debit of a charged `WithdrawRequest` also
+/// carries its withdrawal identifier and frozen fee, and a refund of that
+/// withdrawal removes the debit with the matching identifier. Entries with
+/// `credit` set are legacy: they are no longer written, and they offset
+/// only debits that carry no identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WithdrawalOutflow {
     pub at_ms: u64,
@@ -3705,11 +3709,12 @@ pub struct WithdrawalReceiptSidecar {
     /// protocol equity on settle, refunded together with `amount` on cancel.
     pub fee: u64,
     /// Wall clock (unix ms) of the request block, frozen alongside the fee.
-    /// Anchors the CU-06 window refund: a terminal refusal credits the
-    /// outflow's window usage at exactly this timestamp, so the credit ages
-    /// out with the usage it returns. `#[serde(default)]`: sidecar rows
-    /// written before the CU-06 window decode with 0, which the refund
-    /// treats as out-of-window (a safe no-op).
+    /// Binds the `at_ms` of the request's attributed CU-06 window debit: a
+    /// refund removes the debit that carries this withdrawal's identifier,
+    /// and refuses when that debit's `at_ms`, gross or fee differs.
+    /// `#[serde(default)]`: sidecar rows written before the CU-06 window
+    /// decode with 0; those requests have no attributed debit, so the
+    /// refund leaves the window unchanged.
     #[serde(default)]
     pub request_time_ms: u64,
 }

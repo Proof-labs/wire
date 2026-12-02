@@ -53,7 +53,7 @@ pub struct DepositSweepAuthorizationV1 {
 
 impl DepositSweepAuthorizationV1 {
     /// The zero-padded payload domain.
-    pub const DOMAIN: [u8; 32] = super::payload::domains::DEPOSIT_SWEEP;
+    pub const DOMAIN: [u8; 32] = super::domains::DEPOSIT_SWEEP;
     /// The exact encoded length.
     pub const ENCODED_LEN: usize = 180;
 
@@ -81,7 +81,7 @@ impl DepositSweepAuthorizationV1 {
     // Const offsets, same layout proof as `encode`.
     #[allow(clippy::indexing_slicing)]
     pub fn decode(bytes: &[u8; Self::ENCODED_LEN]) -> Result<Self, PayloadError> {
-        use super::payload::read_array;
+        use super::fields::read_array;
         use layout as L;
 
         if bytes[L::DOMAIN..L::DEPLOYMENT_ID] != Self::DOMAIN {

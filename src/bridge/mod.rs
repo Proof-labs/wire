@@ -6,6 +6,8 @@
 //! The identity, epoch and unit newtypes also build under `full` (with serde
 //! instead of Borsh), so the engine's bridge actions, records and events
 //! carry the same types the payloads do; the Borsh payloads need `bridge`.
+//! `Slot`, the domain tags and finalized withdrawal evidence build under
+//! either feature.
 
 // bridge-core's lint set: these bytes are decoded on chain, where a panic aborts
 // the transaction. Tests may expect, panic and index.
@@ -19,6 +21,10 @@
 #[cfg(feature = "bridge")]
 pub mod deposit_sweep;
 pub mod epoch;
+#[cfg(any(feature = "bridge", feature = "full"))]
+mod fields;
+#[cfg(any(feature = "bridge", feature = "full"))]
+pub mod finalized_withdrawal;
 pub mod hash;
 pub mod ids;
 mod locator_suffix;
@@ -31,6 +37,13 @@ pub mod units;
 #[cfg(feature = "bridge")]
 pub use deposit_sweep::{DepositSweepAuthorizationV1, DepositTransferId};
 pub use epoch::{EpochError, RegistryEpoch};
+#[cfg(any(feature = "bridge", feature = "full"))]
+pub use fields::{domains, Slot};
+#[cfg(any(feature = "bridge", feature = "full"))]
+pub use finalized_withdrawal::{
+    FinalizedWithdrawalEvidenceDigest, FinalizedWithdrawalEvidenceError,
+    FinalizedWithdrawalEvidenceV1, FinalizedWithdrawalKind, WithdrawalAuthorizationDigest,
+};
 pub use hash::Hasher;
 #[cfg(feature = "rust-crypto")]
 pub use hash::RustCrypto;
@@ -41,7 +54,7 @@ pub use ids::{
 pub use locator_suffix::{LocatorSuffix, ReservedInnerIndex};
 #[cfg(feature = "bridge")]
 pub use payload::{
-    BridgeReceiptV1, PayloadError, ReceiptQuorumKind, Slot, TerminalState, UnixSeconds,
+    BridgeReceiptV1, PayloadError, ReceiptQuorumKind, TerminalState, UnixSeconds,
     WithdrawalAuthorizationV1,
 };
 #[cfg(feature = "bridge")]

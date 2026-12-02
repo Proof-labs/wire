@@ -2,8 +2,8 @@
 //! [`BridgeReceiptV1`], with the field types they carry.
 //!
 //! Rules: domain tags emitted, never supplied; fixed-width hand-written
-//! encodings, integers LE; one atomic [`DeploymentId`] per payload. Editing a
-//! `V1` is never compatible — new shape = new `V2` + new domain.
+//! encodings, integers LE; one atomic [`DeploymentId`] per payload. A new
+//! encoded shape requires a new version and domain tag.
 
 use crate::bridge::epoch::RegistryEpoch;
 use crate::bridge::hash::Hasher;
@@ -12,6 +12,10 @@ use crate::bridge::ids::{ProofOwner, SolanaPubkey, TxSignature, WithdrawalId};
 use crate::bridge::tier::VaultTier;
 use crate::bridge::units::MicroUsdc;
 use borsh::{BorshDeserialize, BorshSerialize};
+
+pub use super::fields::{domains, Slot};
+use super::fields::{read_array, read_i64, read_u64};
+use super::finalized_withdrawal::WithdrawalAuthorizationDigest;
 
 /// Why a payload could not be decoded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,27 +30,6 @@ pub enum PayloadError {
     WrongDomain,
     /// The `vault_tier` byte matches no tier.
     UnknownVaultTier,
-}
-
-/// A Solana slot number. Distinct type from [`UnixSeconds`] — one clock's
-/// value must not satisfy the other's check.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, BorshSerialize, BorshDeserialize,
-)]
-pub struct Slot(u64);
-
-impl Slot {
-    /// Wrap a raw slot number.
-    #[must_use]
-    pub const fn new(slot: u64) -> Self {
-        Self(slot)
-    }
-
-    /// The raw slot number, for wire encoding.
-    #[must_use]
-    pub const fn to_u64(self) -> u64 {
-        self.0
-    }
 }
 
 /// A Solana `Clock.unix_timestamp`: seconds, `i64` as the runtime reports it.
@@ -240,22 +223,32 @@ impl WithdrawalAuthorizationV1 {
         })
     }
 
-    /// `SHA256(encode())` — the identity a terminal receipt binds to.
+    /// [`Self::authorization_digest`] as raw bytes.
     #[must_use]
     pub fn digest<H: Hasher>(&self) -> [u8; 32] {
-        H::sha256(&[&self.encode()])
+        *self.authorization_digest::<H>().as_bytes()
+    }
+
+    /// `SHA256(encode())`, the authorization identity shared by receipts and
+    /// finalized withdrawal evidence.
+    #[must_use]
+    pub fn authorization_digest<H: Hasher>(&self) -> WithdrawalAuthorizationDigest {
+        WithdrawalAuthorizationDigest::new(H::sha256(&[&self.encode()]))
     }
 }
 
 /// What a quorum signs to prove a withdrawal reached a terminal state. The
 /// positive proof gating the engine's terminal transition — a timeout or RPC
 /// error is never failure evidence.
+///
+/// The typed `authorization_digest` changes the Rust field type only. Its
+/// 32-byte encoding stays in the same position in the V1 signing preimage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BridgeReceiptV1 {
     /// The deployment this receipt is pinned to.
     pub deployment_id: DeploymentId,
-    /// `SHA256(Borsh(WithdrawalAuthorizationV1))` — the complete authorization.
-    pub authorization_digest: [u8; 32],
+    /// The digest of the complete withdrawal authorization.
+    pub authorization_digest: WithdrawalAuthorizationDigest,
     /// The engine's sequential withdrawal id.
     pub withdrawal_id: WithdrawalId,
     /// Which terminal state was reached.
@@ -303,7 +296,8 @@ impl BridgeReceiptV1 {
         out[L::DOMAIN..L::DEPLOYMENT_ID].copy_from_slice(&Self::DOMAIN);
         out[L::DEPLOYMENT_ID..L::AUTHORIZATION_DIGEST]
             .copy_from_slice(self.deployment_id.as_bytes());
-        out[L::AUTHORIZATION_DIGEST..L::WITHDRAWAL_ID].copy_from_slice(&self.authorization_digest);
+        out[L::AUTHORIZATION_DIGEST..L::WITHDRAWAL_ID]
+            .copy_from_slice(self.authorization_digest.as_bytes());
         out[L::WITHDRAWAL_ID..L::TERMINAL_STATE]
             .copy_from_slice(&self.withdrawal_id.to_u64().to_le_bytes());
         out[L::TERMINAL_STATE] = self.terminal_state.to_wire();
@@ -340,23 +334,6 @@ impl BridgeReceiptV1 {
 /// previous field's width, and each `END` is compile-checked against
 /// `ENCODED_LEN` — a drifted offset is a build error or a test-run panic,
 /// never a silently misaligned encoding.
-// Fixed-offset reads for decoders. Bounds hold by the `layout` end asserts;
-// the double slice avoids offset arithmetic entirely.
-#[allow(clippy::indexing_slicing)]
-pub(super) fn read_array<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
-    let mut out = [0u8; N];
-    out.copy_from_slice(&bytes[at..][..N]);
-    out
-}
-
-fn read_u64(bytes: &[u8], at: usize) -> u64 {
-    u64::from_le_bytes(read_array(bytes, at))
-}
-
-fn read_i64(bytes: &[u8], at: usize) -> i64 {
-    i64::from_le_bytes(read_array(bytes, at))
-}
-
 mod layout {
     /// `WithdrawalAuthorizationV1`.
     pub mod withdrawal {
@@ -404,50 +381,6 @@ mod layout {
 const _: () = assert!(layout::withdrawal::END == WithdrawalAuthorizationV1::ENCODED_LEN);
 const _: () = assert!(layout::bridge_receipt::END == BridgeReceiptV1::ENCODED_LEN);
 
-/// Domain tags: literal ASCII names zero-padded to 32 bytes, not
-/// `SHA256(name)` — legible on the wire, and the source string *is* the
-/// constant.
-pub mod domains {
-    use super::ascii_domain;
-
-    /// `"bridge.withdrawal.v1"`, zero-padded.
-    pub const WITHDRAWAL: [u8; 32] = ascii_domain(b"bridge.withdrawal.v1");
-
-    /// `"bridge.withdrawal-receipt.v1"`, zero-padded — the longest tag, with
-    /// four bytes spare.
-    pub const WITHDRAWAL_RECEIPT: [u8; 32] = ascii_domain(b"bridge.withdrawal-receipt.v1");
-
-    /// `ascii32("bridge.deposit-sweep.v1")`.
-    pub const DEPOSIT_SWEEP: [u8; 32] = ascii_domain(b"bridge.deposit-sweep.v1");
-}
-
-/// Longest tag = full field width — the only mechanically meaningful bound
-/// (past it, truncation collides prefixed tags). Headroom is bought with
-/// short names, not a narrower limit.
-const MAX_TAG_LEN: usize = 32;
-
-/// ASCII name zero-padded to 32 bytes. Const-evaluated — an over-long tag is
-/// a compile error, never a truncation.
-//
-// Indexing/increment are const-evaluated with the bound asserted above;
-// narrow allow, not crate-wide.
-#[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
-const fn ascii_domain(tag: &[u8]) -> [u8; 32] {
-    assert!(
-        tag.len() <= MAX_TAG_LEN,
-        "domain tag exceeds the 32-byte field and would be truncated into a \
-         collision with any tag sharing its prefix"
-    );
-
-    let mut padded = [0u8; 32];
-    let mut index = 0;
-    while index < tag.len() {
-        padded[index] = tag[index];
-        index += 1;
-    }
-    padded
-}
-
 #[cfg(all(test, feature = "rust-crypto"))]
 mod tests {
     use super::*;
@@ -490,7 +423,7 @@ mod tests {
     fn bridge_receipt() -> BridgeReceiptV1 {
         BridgeReceiptV1 {
             deployment_id: deployment_id(),
-            authorization_digest: authorization().digest::<RustCrypto>(),
+            authorization_digest: authorization().authorization_digest::<RustCrypto>(),
             withdrawal_id: WithdrawalId::new(7),
             terminal_state: TerminalState::Paid,
             vault_tier: VaultTier::Hot,
@@ -564,14 +497,15 @@ mod tests {
 
     // ---- Digest binding ----------------------------------------------------
 
-    /// Spec: `authorization_digest = SHA256(Borsh(WithdrawalAuthorizationV1))`.
     #[test]
     fn the_authorization_digest_is_sha256_of_its_encoding() {
         let auth = authorization();
+        let expected = RustCrypto::sha256(&[&auth.encode()]);
         assert_eq!(
-            auth.digest::<RustCrypto>(),
-            RustCrypto::sha256(&[&auth.encode()])
+            auth.authorization_digest::<RustCrypto>().as_bytes(),
+            &expected
         );
+        assert_eq!(auth.digest::<RustCrypto>(), expected);
     }
 
     /// Every field is signed. Spec §Domain separation and expiry: "the same
@@ -681,7 +615,7 @@ mod tests {
         let mut receipt = bridge_receipt();
         assert_eq!(receipt.withdrawal_id, other_auth.withdrawal_id);
 
-        receipt.authorization_digest = other_auth.digest::<RustCrypto>();
+        receipt.authorization_digest = other_auth.authorization_digest::<RustCrypto>();
         assert_ne!(receipt.encode(), bridge_receipt().encode());
     }
 
@@ -735,7 +669,13 @@ mod tests {
         .concat();
 
         assert_eq!(hex::encode(authorization().encode()), authorization_hex);
-        assert_eq!(hex::encode(bridge_receipt().encode()), receipt_hex);
+        let legacy_receipt = hex::decode(receipt_hex).expect("the frozen receipt is valid hex");
+        let receipt = bridge_receipt();
+        assert_eq!(receipt.encode().as_slice(), legacy_receipt);
+        assert_eq!(
+            receipt.digest::<RustCrypto>(),
+            RustCrypto::sha256(&[&legacy_receipt])
+        );
     }
 
     #[test]

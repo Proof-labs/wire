@@ -1,0 +1,83 @@
+//! Shared fields and readers for fixed-width bridge encodings.
+
+#[cfg(feature = "bridge")]
+use borsh::{BorshDeserialize, BorshSerialize};
+
+/// A Solana slot number. Distinct type from `UnixSeconds` — one clock's
+/// value must not satisfy the other's check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "bridge", derive(BorshSerialize, BorshDeserialize))]
+pub struct Slot(u64);
+
+impl Slot {
+    /// Wrap a raw slot number.
+    #[must_use]
+    pub const fn new(slot: u64) -> Self {
+        Self(slot)
+    }
+
+    /// The raw slot number, for wire encoding.
+    #[must_use]
+    pub const fn to_u64(self) -> u64 {
+        self.0
+    }
+}
+
+/// `N` bytes of `bytes` starting at `at`, for the fixed-offset decoders.
+// Bounds hold by each caller's `layout` end assert; the double slice avoids
+// offset arithmetic entirely.
+#[allow(clippy::indexing_slicing)]
+pub(super) fn read_array<const N: usize>(bytes: &[u8], at: usize) -> [u8; N] {
+    let mut out = [0u8; N];
+    out.copy_from_slice(&bytes[at..][..N]);
+    out
+}
+
+pub(super) fn read_u64(bytes: &[u8], at: usize) -> u64 {
+    u64::from_le_bytes(read_array(bytes, at))
+}
+
+#[cfg(feature = "bridge")]
+pub(super) fn read_i64(bytes: &[u8], at: usize) -> i64 {
+    i64::from_le_bytes(read_array(bytes, at))
+}
+
+/// Domain tags are literal ASCII names padded with zeros to 32 bytes.
+pub mod domains {
+    use super::ascii_domain;
+
+    /// `"bridge.withdrawal.v1"`, zero-padded.
+    pub const WITHDRAWAL: [u8; 32] = ascii_domain(b"bridge.withdrawal.v1");
+
+    /// `"bridge.withdrawal-receipt.v1"`, zero-padded.
+    pub const WITHDRAWAL_RECEIPT: [u8; 32] = ascii_domain(b"bridge.withdrawal-receipt.v1");
+
+    /// `ascii32("bridge.deposit-sweep.v1")`.
+    pub const DEPOSIT_SWEEP: [u8; 32] = ascii_domain(b"bridge.deposit-sweep.v1");
+
+    /// Domain of the unsigned finalized withdrawal evidence commitment.
+    pub const FINALIZED_WITHDRAWAL: [u8; 32] = ascii_domain(b"bridge.finalized-withdrawal.v1");
+}
+
+const MAX_TAG_LEN: usize = 32;
+
+/// Pad an ASCII name to the field width. Reject longer tags at compile time.
+//
+// Indexing/increment are const-evaluated with the bound asserted above;
+// narrow allow, not crate-wide.
+#[allow(clippy::indexing_slicing, clippy::arithmetic_side_effects)]
+const fn ascii_domain(tag: &[u8]) -> [u8; 32] {
+    assert!(
+        tag.len() <= MAX_TAG_LEN,
+        "domain tag exceeds the 32-byte field and would be truncated into a \
+         collision with any tag sharing its prefix"
+    );
+
+    let mut padded = [0u8; 32];
+    let mut index = 0;
+    while index < tag.len() {
+        padded[index] = tag[index];
+        index += 1;
+    }
+    padded
+}
