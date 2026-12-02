@@ -234,8 +234,6 @@ name = "proof-wire"
 # work limits) behind a compare-and-set sequence, and
 # Event::LiquidationConfigSet is appended, then Event::PartialLiquidationFee
 # (the per-fill partial-liquidation penalty receipt), then
-# Event::LiquidationConfigSet is appended, then Event::PartialLiquidationFee
-# (the per-fill partial-liquidation penalty receipt), then
 # Event::FullLiquidationFee (the full-liquidation penalty receipt, one per
 # completed full close), then Event::LiquidationProgressReported (one
 # outcome per owner a liquidation batch names) with its LiquidationProgress
