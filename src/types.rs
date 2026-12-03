@@ -1022,10 +1022,10 @@ pub struct SetOperatorReceiptRegistry {
     /// The registry epoch receipts must be pinned to. Must exceed any
     /// stored epoch.
     pub epoch: u64,
-    /// *m* — distinct operator members required. 1..=operator_keys.len().
+    /// *m* — distinct operator members required, in `2..=operator_keys.len()`.
     pub threshold: u16,
     /// The *n* operator ed25519 verification keys, in registry index order.
-    /// Must be non-empty and duplicate-free.
+    /// Must contain at least two keys and be duplicate-free.
     pub operator_keys: Vec<[u8; 32]>,
 }
 
