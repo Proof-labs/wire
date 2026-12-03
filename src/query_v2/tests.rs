@@ -349,6 +349,7 @@ fn an_account_without_totals_complete_decodes_as_complete() {
         positions: Vec::new(),
         unpriced: Vec::new(),
         totals_complete: true,
+        orders: Vec::new(),
     };
     let mut older = serde_json::to_value(&account).expect("account maps");
     older
@@ -403,6 +404,20 @@ fn account_views_round_trip() {
             reason: SettlementReferenceUnavailable::NoMark,
         }],
         totals_complete: false,
+        orders: vec![Order {
+            order_id: 42,
+            market: 1,
+            owner: Address([0x11; 20]),
+            side: Side::Buy,
+            price: 10,
+            remaining_quantity: 3,
+            original_quantity: Some(5),
+            filled_quantity: 2,
+            client_order_id: Some(99),
+            created_ms: Some(1_700_000_000_000),
+            post_only: true,
+            reduce_only: false,
+        }],
     });
     round_trip(&PositionSummary {
         market: 2,

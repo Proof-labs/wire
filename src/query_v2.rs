@@ -659,6 +659,9 @@ pub struct Account {
     /// refused such an account.
     #[serde(default = "totals_complete_when_absent")]
     pub totals_complete: bool,
+    /// Resting orders owned by this account, read from the same committed
+    /// state as `balance` and `positions`.
+    pub orders: Vec<Order>,
 }
 
 fn totals_complete_when_absent() -> bool {
