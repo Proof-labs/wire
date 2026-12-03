@@ -25,6 +25,16 @@ trait EncodePayload: Serialize + DeserializeOwned {
     }
 }
 
+// Both deposit versions share one action byte and one structured payload.
+macro_rules! action_payload {
+    (VoteDeposit) => {
+        DepositVotePayload
+    };
+    ($ty:ident) => {
+        $ty
+    };
+}
+
 macro_rules! define_actions {
     ($($(#[$variant:meta])* $ty:ident => $code:expr),+ $(,)?) => {
         /// Tagged action to be decoded over the wire, using the `MessagePack` tag as discriminant.
@@ -36,6 +46,8 @@ macro_rules! define_actions {
                 $(#[$variant])*
                 $ty($ty),
             )+
+            /// A deposit vote carrying authenticated V2 evidence.
+            VoteDepositV2(VoteDepositV2),
         }
 
         $(impl EncodePayload for $ty {
@@ -74,6 +86,7 @@ macro_rules! define_actions {
             fn encode_action(&self) -> Result<EncodedAction, ExecError> {
                 match self {
                     $(Self::$ty(cmd) => cmd.encode_action()),+,
+                    Self::VoteDepositV2(cmd) => cmd.encode_action(),
                 }
             }
         }
@@ -81,7 +94,9 @@ macro_rules! define_actions {
         fn decode_action(action_type: u8, payload: &[u8]) -> Result<Action, ExecError> {
             let de = |e: rmp_serde::decode::Error| ExecError::DecodeError(e.to_string());
             match action_type {
-                $($code => rmp_serde::from_slice::<$ty>(payload).map_err(de).map(Action::from)),+,
+                $($code => rmp_serde::from_slice::<action_payload!($ty)>(payload)
+                    .map_err(de)
+                    .map(Action::from)),+,
                 other => Err(ExecError::DecodeError(format!(
                     "unknown action_type: {other:#x}"
                 ))),
@@ -102,7 +117,7 @@ macro_rules! define_actions {
         ) -> Result<Vec<u8>, ExecError> {
             match action_type {
                 $($code => {
-                    let value = <$ty as serde::Deserialize>::deserialize(de)
+                    let value = <action_payload!($ty) as serde::Deserialize>::deserialize(de)
                         .map_err(|e| ExecError::DecodeError(e.to_string()))?;
                     value.encode_payload().map(|b| b.0)
                 })+,
@@ -125,7 +140,8 @@ macro_rules! define_actions {
             let de = |e: rmp_serde::decode::Error| ExecError::DecodeError(e.to_string());
             match action_type {
                 $($code => {
-                    let value = rmp_serde::from_slice::<$ty>(payload).map_err(de)?;
+                    let value = rmp_serde::from_slice::<action_payload!($ty)>(payload)
+                        .map_err(de)?;
                     value
                         .serialize(ser)
                         .map_err(|e| ExecError::InternalError(e.to_string()))
@@ -198,6 +214,14 @@ define_actions! {
     PlaceOrders => 53,           // 0x35 — one or more limit or market orders
     CancelOrders => 54,          // 0x36 — cancel one or more orders by id
     CancelClientOrders => 55,    // 0x37 — cancel one or more orders by client id
+}
+
+impl EncodePayload for VoteDepositV2 {
+    const ACTION_TYPE: u8 = VoteDeposit::ACTION_TYPE;
+}
+
+impl EncodePayload for DepositVotePayload {
+    const ACTION_TYPE: u8 = VoteDeposit::ACTION_TYPE;
 }
 
 /// Outer action bytes that once decoded and never will again. Signed
@@ -950,9 +974,10 @@ pub fn peek_seq(bytes: &[u8]) -> Option<u64> {
 mod tests {
     use super::*;
     use crate::bridge::{
-        DeploymentId, MicroUsdc, OperatorSignature, RegistryEpoch, SolanaPubkey, TxSignature,
-        WithdrawalId,
+        DeploymentId, DepositTokenAccount, MicroUsdc, OperatorSignature, RegistryEpoch,
+        SolanaPubkey, TxSignature, WithdrawalId,
     };
+    use std::collections::BTreeMap;
 
     fn height(height: u64) -> BlockHeight {
         BlockHeight::new(height).unwrap()
@@ -1549,10 +1574,107 @@ mod tests {
         };
         assert_eq!(VoteDeposit::ACTION_TYPE, 0x32);
         assert_vote_vector(
-            &Action::VoteDeposit(deposit),
+            &Action::VoteDeposit(deposit.clone()),
             2,
             include_str!("../vectors/vote_deposit.hex"),
         );
+
+        let token_account = DepositTokenAccount::new([0x33; 32]);
+        let frozen = VoteDepositV2 {
+            vote: VoteDeposit {
+                locator: Some(DepositLocator {
+                    top_index: 3,
+                    inner_index: Some(1),
+                }),
+                ..deposit.clone()
+            },
+            evidence: DepositVoteEvidence::V2 {
+                deposit_token_account: token_account,
+            },
+        };
+        assert_eq!(
+            hex_string(&frozen.vote_message()),
+            DEPOSIT_V2_VOTE_MESSAGE_HEX,
+            "signed V2 deposit message drifted"
+        );
+        assert_vote_vector(
+            &Action::VoteDepositV2(frozen),
+            2,
+            include_str!("../vectors/vote_deposit_v2.hex"),
+        );
+
+        let mut expected = deposit.vote_message();
+        let v2 = VoteDepositV2 {
+            vote: VoteDeposit {
+                locator: Some(DepositLocator::LEGACY),
+                ..deposit
+            },
+            evidence: DepositVoteEvidence::V2 {
+                deposit_token_account: token_account,
+            },
+        };
+        expected[BRIDGE_VOTE_DOMAIN.len()] = BRIDGE_VOTE_KIND_DEPOSIT_CREDIT_V2;
+        let tail_start = expected.len() - (32 + 32 + 8 + 8);
+        expected.splice(tail_start..tail_start, *token_account.as_bytes());
+        assert_eq!(
+            v2.vote_message(),
+            expected,
+            "V2 signs the account under a new kind"
+        );
+
+        let payload = v2.encode_action().expect("V2 deposit encodes");
+        let v2_suffix = rmp_serde::to_vec(&BTreeMap::from([("V2", [token_account])]))
+            .expect("versioned suffix encodes");
+        assert!(payload.payload.0.ends_with(&v2_suffix));
+        assert!(
+            rmp_serde::from_slice::<VoteDeposit>(&payload.payload.0).is_err(),
+            "the canonical V2 payload does not fit the V1 decoder"
+        );
+        let Action::VoteDepositV2(decoded) =
+            decode_action(0x32, &payload.payload.0).expect("V2 deposit decodes on the same opcode")
+        else {
+            panic!("the V2 payload must decode to the V2 action variant");
+        };
+        assert_eq!(decoded.evidence, v2.evidence);
+        assert_eq!(decoded.vote_message(), expected);
+        assert_eq!(
+            decoded
+                .encode_action()
+                .expect("decoded V2 deposit encodes")
+                .payload
+                .0,
+            payload.payload.0,
+            "V2 encoding is stable on round-trip"
+        );
+        let legacy = v2.vote.encode_action().expect("V1 deposit encodes");
+        let Action::VoteDeposit(decoded) =
+            decode_action(0x32, &legacy.payload.0).expect("V1 still decodes")
+        else {
+            panic!("a V1 deposit must decode to the original variant");
+        };
+        assert_eq!(decoded.vote_message(), v2.vote.vote_message());
+        let mut expected_payload = legacy.payload.0;
+        // Only the array length and appended evidence differ.
+        let (header, _) = expected_payload
+            .split_first_mut()
+            .expect("V1 has an array header");
+        let v1_header = rmp_serde::to_vec(&[(); 9]).expect("V1 tuple header encodes")[0];
+        let v2_header = rmp_serde::to_vec(&[(); 10]).expect("V2 tuple header encodes")[0];
+        assert_eq!(*header, v1_header);
+        *header = v2_header;
+        expected_payload.extend(v2_suffix);
+        assert_eq!(payload.payload.0, expected_payload);
+        for bytes in [
+            v2.vote.encode_action().expect("V1 deposit encodes").payload,
+            payload.payload,
+        ] {
+            let fields = decode_payload_dyn(0x32, &bytes.0, serde_json::value::Serializer)
+                .expect("bindings decode the deposit fields");
+            assert_eq!(
+                encode_payload_dyn(0x32, fields).expect("bindings encode the deposit fields"),
+                bytes.0
+            );
+        }
 
         let pause = VotePauseBridge {
             deployment_id: DeploymentId::new([0x11; 32]),
@@ -1596,6 +1718,9 @@ mod tests {
         );
     }
 
+    /// The V2 deposit vote message: domain, kind 7, owner, amount, signature,
+    /// locator suffix, token account, then deployment, chain, epoch and time.
+    const DEPOSIT_V2_VOTE_MESSAGE_HEX: &str = "50524f4f465f4252494447455f564f54455f56310705050505050505050505050505050505050505050000000000000001070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070707070003000133333333333333333333333333333333333333333333333333333333333333331111111111111111111111111111111111111111111111111111111111111111222222222222222222222222222222222222222222222222222222222222222200000000000000010000019dc95fec00";
     /// The signed bytes of the `vote_golden_vectors` pause vote.
     const PAUSE_VOTE_MESSAGE_HEX: &str = "50524f4f465f4252494447455f564f54455f5631061111111111111111111111111111111111111111111111111111111111111111222222222222222222222222222222222222222222222222222222222222222200000000000000010000019dc95fec00";
 

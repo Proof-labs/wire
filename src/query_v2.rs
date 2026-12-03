@@ -7,6 +7,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 mod deposit_journal;
 pub use deposit_journal::*;
 
+use crate::bridge::DepositTokenAccount;
 use crate::market_settings::MarketSettingsSequence;
 use crate::types::{
     ClientTriggerGroupId, ClientTriggerId, EventId, FundingRate, MarketId, MicroUsdc, OrderId,
@@ -382,6 +383,10 @@ pub struct DepositVote {
     /// The signing time the signature covers.
     pub signed_at_ms: u64,
     pub signature: OperatorSignature,
+    /// The account a V2 vote signed; absent on a V1 vote. A V2 signature
+    /// covers it, so a reader needs it to rebuild the signed message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deposit_token_account: Option<DepositTokenAccount>,
 }
 
 /// The Squads payout a bridge operator recorded for a pending withdrawal.
@@ -470,6 +475,9 @@ pub struct AgreedDeposit {
     pub registry_epoch: RegistryEpoch,
     pub agreed_height: u64,
     pub agreed_at_ms: u64,
+    /// The account a V2 quorum agreed on; absent on a V1 agreement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deposit_token_account: Option<DepositTokenAccount>,
 }
 
 /// A queued agreed deposit and its place in the credit queue.

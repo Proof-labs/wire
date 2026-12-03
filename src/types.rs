@@ -2729,6 +2729,9 @@ pub const BRIDGE_VOTE_KIND_PAYOUT_RECORD: u8 = 5;
 /// the bridge.
 pub const BRIDGE_VOTE_KIND_PAUSE: u8 = 6;
 
+/// Vote-message kind byte: credit a deposit with its original token account.
+pub const BRIDGE_VOTE_KIND_DEPOSIT_CREDIT_V2: u8 = 7;
+
 /// The fields every bridge-operator message signs after its body.
 #[derive(Clone, Copy)]
 struct BridgeMessageTail<'a> {
@@ -2834,64 +2837,11 @@ impl VoteWithdrawalPaid {
     }
 }
 
-/// One registry member's vote to credit one observed Solana deposit.
-/// Aggregated and settled exactly like [`VoteWithdrawalPaid`].
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct VoteDeposit {
-    /// The receiving engine account the credit pays.
-    #[serde(with = "crate::wire_bytes")]
-    pub owner: [u8; 20],
-    /// The observed USDC amount in micro-USDC.
-    pub amount_micro_usdc: MicroUsdc,
-    /// The observed Solana transfer signature — half of the deposit dedup
-    /// identity. Exactly 64 bytes.
-    pub solana_tx_sig: TxSignature,
-    /// Instruction locator, the other half of the dedup identity, as in
-    /// `ConfirmDeposit.locator`.
-    pub locator: Option<DepositLocator>,
-    /// The bridge deployment, as the registry's; signed, so a vote cannot replay on another deployment.
-    pub deployment_id: DeploymentId,
-    /// The envelope's chain id; signed, so a vote cannot replay on another chain.
-    #[serde(with = "crate::wire_bytes")]
-    pub chain_id: [u8; 32],
-    /// The registry epoch the vote is bound to; must be the current one.
-    pub registry_epoch: RegistryEpoch,
-    /// Unix ms the member signed at: no later than the executing block's
-    /// time, after the bridge's last unpause, and counted for the vote TTL
-    /// from here, so a signature cannot be replayed once it expires or into
-    /// a later unpause.
-    pub signed_at_ms: u64,
-    /// 64-byte ed25519 signature over [`Self::vote_message`]; any other
-    /// length does not decode.
-    pub signature: OperatorSignature,
-}
-
-impl VoteDeposit {
-    /// The canonical bytes every member signs for this vote: domain, kind,
-    /// the full credit identity (owner, amount, signature, locator), then
-    /// deployment, chain, epoch and signing time. Members voting on the same
-    /// observation sign the same credit identity; a different observation for
-    /// a transfer identity that already has votes is an attributable
-    /// conflict.
-    pub fn vote_message(&self) -> Vec<u8> {
-        let locator_suffix = self.locator.unwrap_or(DepositLocator::LEGACY).id_suffix();
-        bridge_message(
-            BRIDGE_VOTE_KIND_DEPOSIT_CREDIT,
-            &[
-                &self.owner,
-                &self.amount_micro_usdc.to_micro().to_be_bytes(),
-                self.solana_tx_sig.as_bytes(),
-                &locator_suffix,
-            ],
-            BridgeMessageTail {
-                deployment_id: &self.deployment_id,
-                chain_id: &self.chain_id,
-                registry_epoch: self.registry_epoch,
-                signed_at_ms: self.signed_at_ms,
-            },
-        )
-    }
-}
+mod deposit_vote;
+pub(crate) use deposit_vote::DepositVotePayload;
+pub use deposit_vote::{
+    DepositVoteEvidence, MissingDepositVoteEvidence, VoteDeposit, VoteDepositV2,
+};
 
 /// One registry member's vote that the recorded payout is dead (rejected on
 /// Squads); the roster threshold clears the withdrawal's payout slot.
@@ -2993,6 +2943,10 @@ pub enum BridgeVoteRefusal {
     SignerNotOnRoster,
     /// The vote names a payout that is not the withdrawal's recorded one.
     PayoutNotRecorded,
+    /// V2 deposit evidence cannot name an implicit instruction locator.
+    DepositLocatorRequired,
+    /// The claimed inner index is reserved for top-level transfers.
+    ReservedDepositInnerIndex { locator: DepositLocator },
     /// The vote's signing time is out of bounds.
     SignedTime(SignedTimeRefusal),
 }
@@ -3064,6 +3018,13 @@ impl fmt::Display for BridgeVoteRefusal {
             }
             Self::PayoutNotRecorded => {
                 write!(f, "vote names a payout not recorded for this withdrawal")
+            }
+            Self::DepositLocatorRequired => write!(f, "deposit vote V2 requires a locator"),
+            Self::ReservedDepositInnerIndex { locator } => {
+                write!(
+                    f,
+                    "deposit vote V2 locator {locator:?} uses a reserved inner index"
+                )
             }
             Self::SignedTime(refusal) => write!(f, "vote {refusal}"),
         }
@@ -3351,6 +3312,8 @@ pub struct DepositMemberVote {
     pub signature: OperatorSignature,
     /// The vote's signing time; it stops counting a TTL later.
     pub cast_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<DepositVoteEvidence>,
 }
 
 /// Every member's vote on one deposit, in one row deleted when the deposit
@@ -3437,6 +3400,8 @@ pub struct AgreedDeposit {
     pub agreed_height: u64,
     /// Block time of the agreeing vote.
     pub agreed_at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<DepositVoteEvidence>,
 }
 
 /// An agreed deposit over the per-deposit maximum, set aside so it does not

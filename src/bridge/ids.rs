@@ -65,6 +65,12 @@ byte_newtype!(
 );
 
 byte_newtype!(
+    /// The destination token account of an original Solana deposit transfer.
+    DepositTokenAccount,
+    32
+);
+
+byte_newtype!(
     /// A Solana transaction signature. Not a deposit identity — one
     /// transaction may carry several transfers.
     TxSignature,

@@ -48,8 +48,8 @@ pub use hash::Hasher;
 #[cfg(feature = "rust-crypto")]
 pub use hash::RustCrypto;
 pub use ids::{
-    DeploymentId, OperatorKey, OperatorSignature, ProofOwner, SolanaPubkey, TxSignature,
-    WithdrawalId,
+    DeploymentId, DepositTokenAccount, OperatorKey, OperatorSignature, ProofOwner, SolanaPubkey,
+    TxSignature, WithdrawalId,
 };
 pub use locator_suffix::{DepositTransferId, LocatorSuffix, ReservedInnerIndex};
 #[cfg(feature = "bridge")]
