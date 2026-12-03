@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::to_value;
 #[test]
 fn insurance_fund_views_preserve_exact_amounts_and_unavailable_values() {
     let ledger = InsuranceFundLedger {
@@ -245,6 +246,7 @@ fn market() -> Market {
         funding_dead_band_bps: None,
         funding_interest_rate: None,
         settings_sequence: MarketSettingsSequence(3),
+        impact_notional: Some(1_000_000_000),
     }
 }
 
@@ -267,6 +269,25 @@ fn a_market_without_a_settings_sequence_decodes_at_zero() {
         decoded,
         Market {
             settings_sequence: MarketSettingsSequence(0),
+            ..market()
+        }
+    );
+}
+
+#[test]
+fn a_market_without_impact_notional_decodes_as_none() {
+    let mut older = to_value(market()).expect("the market converts to a map");
+    older
+        .as_object_mut()
+        .expect("a market is a map")
+        .remove("impact_notional")
+        .expect("the market carries its impact notional");
+    let bytes = encode(&older).expect("the older market encodes");
+    let decoded: Market = decode(&bytes).expect("a market without the key decodes");
+    assert_eq!(
+        decoded,
+        Market {
+            impact_notional: None,
             ..market()
         }
     );

@@ -138,6 +138,10 @@ pub struct Market {
     /// a quorum `UpdateMarketFees` names it as its `predecessor`.
     #[serde(default)]
     pub settings_sequence: MarketSettingsSequence,
+    /// Conditional impact notional Q in microUSDC: the conditional marks at its
+    /// impact mid at Q. `None` for non-conditionals.
+    #[serde(default)]
+    pub impact_notional: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
