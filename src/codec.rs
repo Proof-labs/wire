@@ -214,6 +214,7 @@ define_actions! {
     PlaceOrders => 53,           // 0x35 — one or more limit or market orders
     CancelOrders => 54,          // 0x36 — cancel one or more orders by id
     CancelClientOrders => 55,    // 0x37 — cancel one or more orders by client id
+    AmendOrders => 56,           // 0x38 — amend one or more resting orders
 }
 
 impl EncodePayload for VoteDepositV2 {
@@ -312,6 +313,7 @@ pub const fn action_block_phase(action_type: ActionType) -> BlockPhase {
         | ActionType::SetUserMarketLeverage
         | ActionType::CancelReplaceOrder
         | ActionType::AmendOrder
+        | ActionType::AmendOrders
         | ActionType::AtomicBasketOrder
         | ActionType::ProposeAdminAction
         | ActionType::ApproveAdminAction
@@ -920,6 +922,7 @@ impl<'a> CanonicalTransaction<'a> {
                 BlockPhase::PostOnly
             }
             Action::CancelReplaceOrder(order) if order.post_only => BlockPhase::PostOnly,
+            Action::AmendOrder(_) | Action::AmendOrders(_) => BlockPhase::PostOnly,
             _ => action_block_phase(ActionType::try_from(decoded.auth.action_type).ok()?),
         };
         Some(Self {
@@ -990,9 +993,10 @@ mod tests {
         TriggerMarkMaxAgeMs,
     };
     use crate::types::{
-        AccountFeeOverrideChange, AmendOrder, ApproveAgent, CancelOrder, CancelReplaceOrder,
-        CreateMarket, CreateSubAccount, Deposit, OrderEntry, OrderKind, OwnerAddress, PlaceOrder,
-        RevokeAgent, Side, SubAccountTransfer, TimeInForce, Withdraw, WithdrawRequest,
+        AccountFeeOverrideChange, AmendOrder, AmendOrders, ApproveAgent, CancelOrder,
+        CancelReplaceOrder, CreateMarket, CreateSubAccount, Deposit, OrderEntry, OrderKind,
+        OwnerAddress, PlaceOrder, RevokeAgent, Side, SubAccountTransfer, TimeInForce, Withdraw,
+        WithdrawRequest,
     };
 
     fn test_key() -> ed25519_dalek::SigningKey {
@@ -3742,6 +3746,7 @@ mod tests {
             (ActionType::CancelAllOrders, BlockPhase::TriggerManagement),
             (ActionType::CancelReplaceOrder, BlockPhase::Ordinary),
             (ActionType::AmendOrder, BlockPhase::Ordinary),
+            (ActionType::AmendOrders, BlockPhase::Ordinary),
             (ActionType::AtomicBasketOrder, BlockPhase::Ordinary),
             (
                 ActionType::LiquidateAccounts,
@@ -3823,6 +3828,30 @@ mod tests {
                 Some(if post_only { PostOnly } else { Ordinary })
             );
             let mut trailing = bytes;
+            trailing.push(0);
+            assert_eq!(canonical_execution_phase(&trailing), None);
+
+            let single_amend = Action::AmendOrder(AmendOrder {
+                owner: [0x0A; 20],
+                order_id: 1,
+                new_price: Some(100),
+                new_quantity: None,
+            });
+            let single_bytes =
+                encode_tx(&single_amend, 2).expect("single amend encodes canonically");
+            assert_eq!(canonical_block_phase(&single_bytes), Some(Ordinary));
+            assert_eq!(canonical_execution_phase(&single_bytes), Some(PostOnly));
+
+            let amend_action = Action::AmendOrders(AmendOrders::one(AmendOrder {
+                owner: [0x0A; 20],
+                order_id: 1,
+                new_price: Some(100),
+                new_quantity: None,
+            }));
+            let amend_bytes = encode_tx(&amend_action, 2).expect("amend batch encodes canonically");
+            assert_eq!(canonical_block_phase(&amend_bytes), Some(Ordinary));
+            assert_eq!(canonical_execution_phase(&amend_bytes), Some(PostOnly));
+            let mut trailing = amend_bytes;
             trailing.push(0);
             assert_eq!(canonical_execution_phase(&trailing), None);
         }

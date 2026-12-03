@@ -5,6 +5,8 @@ use crate::codec::{
     canonical_action_type, decode_tx, encode_signed_tx, encode_signed_tx_raw, Action, ActionType,
 };
 use crate::types::{ClientTriggerId, TriggerSlippageBps};
+use rmp_serde::to_vec as to_msgpack;
+use serde_json::{from_str as from_json_str, to_string as to_json_string, Value};
 
 const OWNER: [u8; 20] = [0x0A; 20];
 
@@ -84,6 +86,27 @@ fn list_shape_vectors_round_trip() {
     let decoded: CancelClientOrders = decode(client);
     assert_eq!(decoded.client_order_ids.as_slice(), &[7, 8]);
 
+    let amend = include_str!("../vectors/amend_orders_list.hex").trim();
+    let amends = vec![
+        AmendEntry {
+            order_id: 42,
+            new_price: Some(99_000_000),
+            new_quantity: None,
+        },
+        AmendEntry {
+            order_id: 43,
+            new_price: None,
+            new_quantity: Some(50),
+        },
+    ];
+    let orders = AmendOrders {
+        owner: OWNER,
+        amends: EntryList::try_from(amends.clone()).expect("two amends"),
+    };
+    assert_eq!(payload_hex(&orders), amend);
+    let decoded: AmendOrders = decode(amend);
+    assert_eq!(decoded.amends.as_slice(), amends.as_slice());
+
     let tx = encode_signed_tx(&Action::PlaceOrders(two_orders()), 9, &[0; 32], &[0; 64])
         .expect("tx encodes");
     assert_eq!(canonical_action_type(&tx), Some(ActionType::PlaceOrders));
@@ -120,8 +143,16 @@ fn lists_are_bounded_at_decode() {
             .map(|i| entry(1, Side::Buy, 1_000 + i))
             .collect();
         let ids: Vec<u64> = (1..=len as u64).collect();
+        let amends: Vec<AmendEntry> = (1..=len as u64)
+            .map(|order_id| AmendEntry {
+                order_id,
+                new_price: Some(1_000 + order_id),
+                new_quantity: None,
+            })
+            .collect();
         let place = rmp_serde::to_vec(&(OWNER, orders)).expect("encodes");
         let cancel = rmp_serde::to_vec(&(OWNER, &ids)).expect("encodes");
+        let amend = to_msgpack(&(OWNER, &amends)).expect("encodes");
         assert_eq!(
             decodes(ActionType::PlaceOrders, place),
             accepted,
@@ -136,6 +167,11 @@ fn lists_are_bounded_at_decode() {
             decodes(ActionType::CancelClientOrders, cancel),
             accepted,
             "{len} client cancels"
+        );
+        assert_eq!(
+            decodes(ActionType::AmendOrders, amend),
+            accepted,
+            "{len} amends"
         );
     }
     assert_eq!(
@@ -214,4 +250,62 @@ fn list_events_render_one_json_object_per_entry() {
         cancellations.to_string(),
         r#"[{"outcome":"cancelled","order_id":"9","market":"1","client_order_id":"","original_quantity":"5","remaining_quantity":"3","filled_quantity":"2"},{"outcome":"refused","order_id":"10","code":"2"},{"outcome":"refused","client_order_id":"11","code":"60"}]"#
     );
+
+    let amendments = OrderAmendments(vec![
+        OrderAmendment::Amended {
+            order_id: 9,
+            market: 1,
+            side: Side::Buy,
+            old_price: 100,
+            new_price: 101,
+            old_quantity: 5,
+            new_quantity: 4,
+            remaining_quantity: 3,
+            filled_quantity: 1,
+            queue_priority_reset: true,
+            client_order_id: Some(77),
+        },
+        OrderAmendment::Refused {
+            order_id: 10,
+            code: 34,
+        },
+    ]);
+    assert_eq!(
+        amendments.to_string(),
+        r#"[{"outcome":"amended","order_id":"9","market":"1","side":"buy","old_price":"100","new_price":"101","old_quantity":"5","new_quantity":"4","remaining_quantity":"3","filled_quantity":"1","queue_priority_reset":"true","client_order_id":"77"},{"outcome":"refused","order_id":"10","code":"34"}]"#
+    );
+    let parsed: Value = from_json_str(&amendments.to_string()).expect("valid JSON");
+    assert_eq!(parsed.as_array().map(Vec::len), Some(2));
+}
+
+#[test]
+fn amend_orders_round_trips_msgpack_and_json() {
+    let batch = AmendOrders {
+        owner: OWNER,
+        amends: EntryList::try_from(vec![
+            AmendEntry {
+                order_id: 42,
+                new_price: Some(99_000_000),
+                new_quantity: None,
+            },
+            AmendEntry {
+                order_id: 43,
+                new_price: None,
+                new_quantity: Some(50),
+            },
+        ])
+        .expect("two amends"),
+    };
+    let wire = payload_hex(&batch);
+    let decoded: AmendOrders = decode(&wire);
+    assert_eq!(decoded.owner, OWNER);
+    assert_eq!(decoded.amends.as_slice(), batch.amends.as_slice());
+
+    let tx = encode_signed_tx(&Action::AmendOrders(batch.clone()), 5, &[0; 32], &[0; 64])
+        .expect("tx encodes");
+    assert_eq!(canonical_action_type(&tx), Some(ActionType::AmendOrders));
+
+    let json = to_json_string(&batch).expect("json encodes");
+    let from_json: AmendOrders = from_json_str(&json).expect("json decodes");
+    assert_eq!(payload_hex(&from_json), wire);
 }

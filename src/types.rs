@@ -2134,9 +2134,10 @@ pub struct SocializedLossBlockAccum {
 /// `crate::types::Action` path stable for all callers.
 pub use crate::codec::Action;
 pub use crate::order_lists::{
-    CancelClientOrders, CancelOrders, CancelTarget, EntryList, ListSizeOutOfRange,
-    OrderCancellation, OrderCancellations, OrderEntry, OrderKind, OrderPlacement, OrderPlacements,
-    PlaceOrders, PlacementOutcome, MAX_LIST_ENTRIES,
+    AmendEntry, AmendOrders, CancelClientOrders, CancelOrders, CancelTarget, EntryList,
+    ListSizeOutOfRange, OrderAmendment, OrderAmendments, OrderCancellation, OrderCancellations,
+    OrderEntry, OrderKind, OrderPlacement, OrderPlacements, PlaceOrders, PlacementOutcome,
+    MAX_LIST_ENTRIES,
 };
 
 /// One optional limb in a whole-position protection bracket.
@@ -5116,6 +5117,13 @@ pub enum Event {
         owner: [u8; 20],
         reason: CancelReason,
         orders: crate::order_lists::OrderCancellations,
+    },
+    /// What one `AmendOrders` did with each of its entries, in order: amended
+    /// in place, or refused with its code. Book level updates keep their own
+    /// events.
+    OrdersAmended {
+        owner: [u8; 20],
+        orders: OrderAmendments,
     },
     /// A registry member voted to pause the bridge.
     BridgePauseVoteRecorded {

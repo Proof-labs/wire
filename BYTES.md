@@ -92,21 +92,24 @@ spelling derives from (`PlaceOrders`; JSON type `placeOrders`).
 | 0x35 | `PlaceOrders`                       | shipped  |
 | 0x36 | `CancelOrders`                      | shipped  |
 | 0x37 | `CancelClientOrders`                | shipped  |
+| 0x38 | `AmendOrders`                       | shipped  |
 | ...  | up to 0xFF                         | —        |
 
 ### List actions
 
-`PlaceOrders` (0x35), `CancelOrders` (0x36) and `CancelClientOrders` (0x37)
-carry 1..=100 entries (`MAX_LIST_ENTRIES`) for one owner, always as a list:
-`[owner, [entry, ...]]`. A `PlaceOrders` entry is an `OrderEntry`: market,
-side, quantity, kind (`Limit { price, time_in_force, post_only }` or
-`Market { worst_price }`), reduce_only, client_order_id and the two trigger
-limbs. A cancel entry is an order id or a client order id.
+`PlaceOrders` (0x35), `CancelOrders` (0x36), `CancelClientOrders` (0x37) and
+`AmendOrders` (0x38) carry 1..=100 entries (`MAX_LIST_ENTRIES`) for one owner,
+always as a list: `[owner, [entry, ...]]`. A `PlaceOrders` entry is an
+`OrderEntry`: market, side, quantity, kind (`Limit { price, time_in_force,
+post_only }` or `Market { worst_price }`), reduce_only, client_order_id and the
+two trigger limbs. A cancel entry is an order id or a client order id. An amend
+entry is `[order_id, new_price, new_quantity]`.
 A single order is a list of one. 0 or more than 100 entries do not decode.
-They replace the single-order actions on 0x01, 0x02 and 0x18, which are
-retired: transactions signed for those bytes no longer decode, and a stored
-proposal holding one is refused as retired. The market order and close on
-0x04 and 0x17 are retired the same way.
+`PlaceOrders`, `CancelOrders` and `CancelClientOrders` replace the single-order
+actions on 0x01, 0x02 and 0x18, which are retired: transactions signed for
+those bytes no longer decode, and a stored proposal holding one is refused as
+retired. The market order and close on 0x04 and 0x17 are retired the same way.
+Single `AmendOrder` (0x1B) remains live alongside `AmendOrders` (0x38).
 
 ## Inner admin action types
 

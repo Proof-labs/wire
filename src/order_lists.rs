@@ -1,9 +1,9 @@
-//! Order placement and cancels as lists, like Hyperliquid's `order` and
-//! `cancel` actions: [`PlaceOrders`], [`CancelOrders`] and
-//! [`CancelClientOrders`] carry 1..=[`MAX_LIST_ENTRIES`] entries for one
-//! account under one signature, and a single order is a list of one. A
-//! `PlaceOrders` entry is a limit or a market order. Also the list events that
-//! report every entry.
+//! Order placement, cancels and amends as lists, like Hyperliquid's `order`,
+//! `cancel` and `batchModify` actions: [`PlaceOrders`], [`CancelOrders`],
+//! [`CancelClientOrders`] and [`AmendOrders`] carry 1..=[`MAX_LIST_ENTRIES`]
+//! entries for one account under one signature, and a single order is a list of
+//! one. A `PlaceOrders` entry is a limit or a market order. Also the list
+//! events that report every entry.
 
 use core::fmt;
 use core::marker::PhantomData;
@@ -13,8 +13,8 @@ use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
 
 use crate::types::{
-    CancelClientOrder, CancelOrder, MarketId, OrderId, PlaceOrder, Side, TimeInForce, TriggerLimb,
-    UnfilledReason,
+    AmendOrder, CancelClientOrder, CancelOrder, MarketId, OrderId, PlaceOrder, Side, TimeInForce,
+    TriggerLimb, UnfilledReason,
 };
 
 /// Most entries one list action carries: an account's whole resting-order
@@ -297,6 +297,43 @@ impl CancelClientOrders {
     }
 }
 
+/// Amend one or more resting orders of one account. Each amend stands or is
+/// refused on its own. An amend can never cross the book (`PostOnlyWouldCross`),
+/// so `AmendOrders` runs unconditionally in the post-only proposal band.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct AmendOrders {
+    #[serde(with = "crate::wire_bytes")]
+    pub owner: [u8; 20],
+    pub amends: EntryList<AmendEntry>,
+}
+
+impl AmendOrders {
+    /// A list of one amend.
+    pub fn one(amend: AmendOrder) -> Self {
+        Self {
+            owner: amend.owner,
+            amends: EntryList::one(AmendEntry {
+                order_id: amend.order_id,
+                new_price: amend.new_price,
+                new_quantity: amend.new_quantity,
+            }),
+        }
+    }
+}
+
+/// One amend of an [`AmendOrders`]. Either field may be omitted; an omitted
+/// field keeps the resting order's value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AmendEntry {
+    pub order_id: OrderId,
+    /// New limit price in microUSDC; `None` keeps the current price.
+    #[serde(default)]
+    pub new_price: Option<u64>,
+    /// New total order quantity (including filled); `None` keeps the current total quantity.
+    #[serde(default)]
+    pub new_quantity: Option<u64>,
+}
+
 /// How one order of a `PlaceOrders` ended, in `Event::OrdersPlaced`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OrderPlacement {
@@ -370,6 +407,33 @@ pub struct OrderPlacements(pub Vec<OrderPlacement>);
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct OrderCancellations(pub Vec<OrderCancellation>);
+
+/// One entry of `Event::OrdersAmended`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OrderAmendment {
+    /// The resting order was amended in place.
+    Amended {
+        order_id: OrderId,
+        market: MarketId,
+        side: Side,
+        old_price: u64,
+        new_price: u64,
+        old_quantity: u64,
+        new_quantity: u64,
+        remaining_quantity: u64,
+        filled_quantity: u64,
+        queue_priority_reset: bool,
+        client_order_id: Option<u64>,
+    },
+    /// A requested amend that modified nothing; `code` is its `ExecError` code.
+    Refused { order_id: OrderId, code: u32 },
+}
+
+/// The entries of one `OrdersAmended`, in order. On the ABCI surface, a JSON
+/// array with one object of string values per entry.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct OrderAmendments(pub Vec<OrderAmendment>);
 
 /// An absent optional value renders empty, as optional attributes do.
 struct OrEmpty<T>(Option<T>);
@@ -469,6 +533,36 @@ impl fmt::Display for OrderCancellations {
             } => write!(
                 f,
                 r#"{{"outcome":"refused","client_order_id":"{client_order_id}","code":"{code}"}}"#
+            ),
+        })
+    }
+}
+
+impl fmt::Display for OrderAmendments {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_list(f, &self.0, |f, entry| match entry {
+            OrderAmendment::Amended {
+                order_id,
+                market,
+                side,
+                old_price,
+                new_price,
+                old_quantity,
+                new_quantity,
+                remaining_quantity,
+                filled_quantity,
+                queue_priority_reset,
+                client_order_id,
+            } => {
+                let client_order_id = OrEmpty(*client_order_id);
+                write!(
+                    f,
+                    r#"{{"outcome":"amended","order_id":"{order_id}","market":"{market}","side":"{side}","old_price":"{old_price}","new_price":"{new_price}","old_quantity":"{old_quantity}","new_quantity":"{new_quantity}","remaining_quantity":"{remaining_quantity}","filled_quantity":"{filled_quantity}","queue_priority_reset":"{queue_priority_reset}","client_order_id":"{client_order_id}"}}"#
+                )
+            }
+            OrderAmendment::Refused { order_id, code } => write!(
+                f,
+                r#"{{"outcome":"refused","order_id":"{order_id}","code":"{code}"}}"#
             ),
         })
     }
