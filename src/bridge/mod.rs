@@ -1,7 +1,6 @@
-//! The bridge payloads clients sign (withdrawal authorization, receipt and
-//! deposit sweep authorization) and the field types they carry. `bridge-core`
-//! depends on this module, so it is self-contained: it builds with the `bridge`
-//! feature alone.
+//! The bridge payloads clients sign and the field types they carry.
+//! `bridge-core` depends on this module, so it is self-contained: it builds
+//! with the `bridge` feature alone.
 //!
 //! The identity, epoch and unit newtypes also build under `full` (with serde
 //! instead of Borsh), so the engine's bridge actions, records and events
@@ -31,6 +30,8 @@ mod locator_suffix;
 #[cfg(feature = "bridge")]
 pub mod payload;
 #[cfg(feature = "bridge")]
+pub mod queue_authorization;
+#[cfg(feature = "bridge")]
 pub mod tier;
 pub mod units;
 
@@ -56,6 +57,11 @@ pub use locator_suffix::{DepositTransferId, LocatorSuffix, ReservedInnerIndex};
 pub use payload::{
     BridgeReceiptV1, PayloadError, ReceiptQuorumKind, TerminalState, UnixSeconds,
     WithdrawalAuthorizationV1,
+};
+#[cfg(feature = "bridge")]
+pub use queue_authorization::{
+    AdmissionDeadlines, DebitHeight, HotAuthorityEpoch, QueueAuthorizationError,
+    WithdrawalAuthorizationV2,
 };
 #[cfg(feature = "bridge")]
 pub use tier::{UnknownVaultTier, VaultTier};

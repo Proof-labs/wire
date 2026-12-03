@@ -9,6 +9,11 @@ name = "proof-wire"
 # views gain an optional deposit_token_account key. V1 VoteDeposit bytes and
 # its signed message are unchanged.
 #
+# Unreleased: additive bridge payload. New bridge::WithdrawalAuthorizationV2
+# (domain bridge.withdrawal.v2, 205 fixed-width bytes) with AdmissionDeadlines,
+# DebitHeight, HotAuthorityEpoch and QueueAuthorizationError; builds under
+# `bridge`. WithdrawalAuthorizationV1 bytes are unchanged -> MINOR.
+#
 # Unreleased (BREAKING, Rust source only): BridgeReceiptV1.authorization_digest
 # is a WithdrawalAuthorizationDigest. Use WithdrawalAuthorizationV1::authorization_digest
 # to build receipts and as_bytes() to read the raw digest. The raw authorization

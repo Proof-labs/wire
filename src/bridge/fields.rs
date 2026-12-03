@@ -49,6 +49,9 @@ pub mod domains {
     /// `"bridge.withdrawal.v1"`, zero-padded.
     pub const WITHDRAWAL: [u8; 32] = ascii_domain(b"bridge.withdrawal.v1");
 
+    /// `"bridge.withdrawal.v2"`, zero-padded.
+    pub const WITHDRAWAL_V2: [u8; 32] = ascii_domain(b"bridge.withdrawal.v2");
+
     /// `"bridge.withdrawal-receipt.v1"`, zero-padded.
     pub const WITHDRAWAL_RECEIPT: [u8; 32] = ascii_domain(b"bridge.withdrawal-receipt.v1");
 
