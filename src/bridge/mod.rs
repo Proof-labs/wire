@@ -35,7 +35,7 @@ pub mod tier;
 pub mod units;
 
 #[cfg(feature = "bridge")]
-pub use deposit_sweep::{DepositSweepAuthorizationV1, DepositTransferId};
+pub use deposit_sweep::DepositSweepAuthorizationV1;
 pub use epoch::{EpochError, RegistryEpoch};
 #[cfg(any(feature = "bridge", feature = "full"))]
 pub use fields::{domains, Slot};
@@ -51,7 +51,7 @@ pub use ids::{
     DeploymentId, OperatorKey, OperatorSignature, ProofOwner, SolanaPubkey, TxSignature,
     WithdrawalId,
 };
-pub use locator_suffix::{LocatorSuffix, ReservedInnerIndex};
+pub use locator_suffix::{DepositTransferId, LocatorSuffix, ReservedInnerIndex};
 #[cfg(feature = "bridge")]
 pub use payload::{
     BridgeReceiptV1, PayloadError, ReceiptQuorumKind, TerminalState, UnixSeconds,

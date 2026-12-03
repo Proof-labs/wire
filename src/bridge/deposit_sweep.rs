@@ -6,34 +6,10 @@
 //! rule. The authorization binds the transfer and amount; it does not let the
 //! signer choose a destination tier.
 
+pub use super::DepositTransferId;
 use super::{
     DeploymentId, LocatorSuffix, MicroUsdc, PayloadError, RegistryEpoch, SolanaPubkey, TxSignature,
 };
-
-/// Identifies one transfer inside a Solana transaction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct DepositTransferId {
-    /// The transaction carrying the transfer.
-    pub signature: TxSignature,
-    /// The encoded location of the transfer within the transaction.
-    pub locator_suffix: LocatorSuffix,
-}
-
-#[cfg(feature = "full")]
-impl DepositTransferId {
-    /// Build the replay identity using the same locator encoding as Proof.
-    /// `locator` is the one Proof keyed the credit under:
-    /// `DepositLocator::LEGACY` when the credit carried none.
-    pub fn from_locator(
-        signature: TxSignature,
-        locator: crate::types::DepositLocator,
-    ) -> Result<Self, super::ReservedInnerIndex> {
-        Ok(Self {
-            signature,
-            locator_suffix: locator.try_into()?,
-        })
-    }
-}
 
 /// The bytes the bridge operators sign to authorize sweeping one credited deposit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

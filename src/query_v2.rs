@@ -4,6 +4,9 @@
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
+mod deposit_journal;
+pub use deposit_journal::*;
+
 use crate::market_settings::MarketSettingsSequence;
 use crate::types::{
     ClientTriggerGroupId, ClientTriggerId, EventId, FundingRate, MarketId, MicroUsdc, OrderId,
