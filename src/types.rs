@@ -5872,6 +5872,10 @@ pub enum ExecError {
     EventSettlesByQuorum {
         event_id: EventId,
     },
+    /// The upgrade height reported on a maintenance-window refusal.
+    UpgradeMaintenanceWindow {
+        upgrade_height: u64,
+    },
 }
 
 impl ExecError {
@@ -6035,7 +6039,7 @@ impl ExecError {
             ExecError::WithdrawalQuarantined { .. } => 149,
             ExecError::WithdrawalPayoutSlotOccupied => 150,
             ExecError::DepositReceiptLimitExceeded { .. } => 151,
-            // 152 is unassigned.
+            ExecError::UpgradeMaintenanceWindow { .. } => 152,
             ExecError::OwnerPendingWithdrawalsFull { .. } => 153,
             ExecError::PayoutRecordedForAnotherWithdrawal { .. } => 154,
             ExecError::MarketSettingsChanged { .. } => 155,
@@ -6482,6 +6486,9 @@ impl ExecError {
             }
             ExecError::EventSettlesByQuorum { .. } => {
                 "ResolveEvent for an event no MarketOracle rule decides. Settle it through the admin quorum's SettleEvent or VoidEvent."
+            }
+            ExecError::UpgradeMaintenanceWindow { .. } => {
+                "The node refused this submission during the maintenance window. Retry after the chain reaches the upgrade height."
             }
             ExecError::LiquidationRefused(_) => {
                 "A liquidation attempt was refused (a changed position, a malformed book or an unavailable reference) and kept no writes; the event's refusal names why."
@@ -7040,6 +7047,10 @@ impl fmt::Display for ExecError {
                 f,
                 "event {} has no oracle rule and settles by the admin quorum",
                 event_id.0
+            ),
+            ExecError::UpgradeMaintenanceWindow { upgrade_height } => write!(
+                f,
+                "maintenance window: engine upgrade at height {upgrade_height}"
             ),
             ExecError::InternalError(msg) => write!(f, "internal error: {msg}"),
         }
