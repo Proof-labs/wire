@@ -2944,6 +2944,8 @@ pub enum BridgeVoteRefusal {
     SignerNotOnRoster,
     /// The vote names a payout that is not the withdrawal's recorded one.
     PayoutNotRecorded,
+    /// A legacy payout vote cannot settle or clear a queue withdrawal.
+    QueueWithdrawal,
     /// V2 deposit evidence cannot name an implicit instruction locator.
     DepositLocatorRequired,
     /// The claimed inner index is reserved for top-level transfers.
@@ -3020,6 +3022,7 @@ impl fmt::Display for BridgeVoteRefusal {
             Self::PayoutNotRecorded => {
                 write!(f, "vote names a payout not recorded for this withdrawal")
             }
+            Self::QueueWithdrawal => write!(f, "legacy payout vote for a queue withdrawal"),
             Self::DepositLocatorRequired => write!(f, "deposit vote V2 requires a locator"),
             Self::ReservedDepositInnerIndex { locator } => {
                 write!(
@@ -3051,6 +3054,8 @@ pub enum PayoutRecordRefusal {
     VaultNotConfigured,
     /// The record's vault is not the governed payout multisig.
     VaultNotPayoutMultisig,
+    /// A queue withdrawal cannot have a legacy payout recorded.
+    QueueWithdrawal,
     /// The record's signing time is out of bounds.
     SignedTime(SignedTimeRefusal),
     /// The dead votes already cleared the most payouts one withdrawal may
@@ -3078,6 +3083,7 @@ impl fmt::Display for PayoutRecordRefusal {
             Self::VaultNotPayoutMultisig => {
                 write!(f, "vault is not the governed payout multisig")
             }
+            Self::QueueWithdrawal => write!(f, "legacy payout record for a queue withdrawal"),
             Self::SignedTime(refusal) => write!(f, "record {refusal}"),
             Self::ClearedPayoutLimitReached { limit } => {
                 write!(f, "the withdrawal already has {limit} cleared payouts")
@@ -3655,9 +3661,8 @@ pub struct WithdrawalRecord {
     pub request_height: u64,
 }
 
-/// Receipt-phase sidecar to a [`WithdrawalRecord`], stored under its
-/// own key (`keys::withdrawal_receipt_sidecar`). Absent decodes as default:
-/// unauthorized, zero fee.
+/// Legacy receipt fields of a [`WithdrawalRecord`]. An absent sidecar
+/// defaults to unauthorized with zero fee.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WithdrawalReceiptSidecar {
     /// `SHA256(Borsh(WithdrawalAuthorizationV1))` of the operator-quorum

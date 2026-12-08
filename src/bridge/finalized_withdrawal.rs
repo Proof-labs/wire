@@ -7,14 +7,16 @@
 
 use super::fields::{read_array, read_u64};
 use super::{DeploymentId, Hasher, Slot, SolanaPubkey, WithdrawalId};
+use serde::{Deserialize, Serialize};
 
 /// SHA-256 of the canonical withdrawal authorization bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(
     feature = "bridge",
     derive(borsh::BorshSerialize, borsh::BorshDeserialize)
 )]
-pub struct WithdrawalAuthorizationDigest([u8; 32]);
+#[serde(transparent)]
+pub struct WithdrawalAuthorizationDigest(#[serde(with = "crate::wire_bytes")] [u8; 32]);
 
 impl WithdrawalAuthorizationDigest {
     /// Wrap raw digest bytes without verifying them, as a decoder does. A
