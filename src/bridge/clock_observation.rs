@@ -8,13 +8,16 @@
 //! | 64 | 32 | Solana genesis hash |
 //! | 96 | 32 | Deployment id |
 //! | 128 | 32 | Finalized bank blockhash |
-//! | 160 | 8 | Finalized slot (`u64`, little-endian) |
-//! | 168 | 8 | Observed `Clock.unix_timestamp` (`i64`, little-endian) |
-//! | 176 | 8 | Registry epoch (`u64`, little-endian) |
+//! | 160 | 32 | SHA-256 of the `Clock` sysvar account data at that bank |
+//! | 192 | 8 | Finalized slot (`u64`, little-endian) |
+//! | 200 | 8 | Observed `Clock.unix_timestamp` (`i64`, little-endian) |
+//! | 208 | 8 | Registry epoch (`u64`, little-endian) |
 
 use super::epoch::RegistryEpoch;
+use super::fields::domains;
 use super::ids::{
-    DeploymentId, OperatorSignature, ProofChainId, SolanaBlockhash, SolanaGenesisHash,
+    DeploymentId, OperatorSignature, ProofChainId, SolanaBlockhash, SolanaClockDigest,
+    SolanaGenesisHash,
 };
 use super::{Slot, UnixSeconds};
 
@@ -33,6 +36,9 @@ pub struct ClockObservation {
     pub deployment_id: DeploymentId,
     /// The blockhash of the reported finalized bank.
     pub finalized_blockhash: SolanaBlockhash,
+    /// SHA-256 of that bank's `Clock` sysvar account data, binding every
+    /// `Clock` field, not only the decoded timestamp.
+    pub clock_digest: SolanaClockDigest,
     /// The slot of that bank.
     #[cfg_attr(feature = "full", serde(with = "scalar_serde::slot"))]
     pub finalized_slot: Slot,
@@ -45,10 +51,10 @@ pub struct ClockObservation {
 
 impl ClockObservation {
     /// ASCII `bridge.clock-observation.v1` zero-padded to 32 bytes.
-    pub const DOMAIN: [u8; 32] = *b"bridge.clock-observation.v1\0\0\0\0\0";
+    pub const DOMAIN: [u8; 32] = domains::CLOCK_OBSERVATION;
 
     /// The exact encoded length.
-    pub const ENCODED_LEN: usize = 184;
+    pub const ENCODED_LEN: usize = 216;
 
     /// The fixed-width bytes an operator signs, not the MessagePack representation.
     #[must_use]
@@ -62,8 +68,9 @@ impl ClockObservation {
             .copy_from_slice(self.solana_genesis_hash.as_bytes());
         out[L::DEPLOYMENT_ID..L::FINALIZED_BLOCKHASH]
             .copy_from_slice(self.deployment_id.as_bytes());
-        out[L::FINALIZED_BLOCKHASH..L::FINALIZED_SLOT]
+        out[L::FINALIZED_BLOCKHASH..L::CLOCK_DIGEST]
             .copy_from_slice(self.finalized_blockhash.as_bytes());
+        out[L::CLOCK_DIGEST..L::FINALIZED_SLOT].copy_from_slice(self.clock_digest.as_bytes());
         out[L::FINALIZED_SLOT..L::UNIX_TIMESTAMP]
             .copy_from_slice(&self.finalized_slot.to_u64().to_le_bytes());
         out[L::UNIX_TIMESTAMP..L::REGISTRY_EPOCH]
@@ -79,7 +86,8 @@ mod layout {
     pub const SOLANA_GENESIS_HASH: usize = CHAIN_ID + 32;
     pub const DEPLOYMENT_ID: usize = SOLANA_GENESIS_HASH + 32;
     pub const FINALIZED_BLOCKHASH: usize = DEPLOYMENT_ID + 32;
-    pub const FINALIZED_SLOT: usize = FINALIZED_BLOCKHASH + 32;
+    pub const CLOCK_DIGEST: usize = FINALIZED_BLOCKHASH + 32;
+    pub const FINALIZED_SLOT: usize = CLOCK_DIGEST + 32;
     pub const UNIX_TIMESTAMP: usize = FINALIZED_SLOT + 8;
     pub const REGISTRY_EPOCH: usize = UNIX_TIMESTAMP + 8;
     pub const END: usize = REGISTRY_EPOCH + 8;

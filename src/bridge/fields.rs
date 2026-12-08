@@ -131,6 +131,10 @@ pub mod domains {
     /// `"bridge.withdrawal-exclusion.v1"`, zero-padded. It tags evidence for
     /// a never-admitted withdrawal's exclusion.
     pub const WITHDRAWAL_EXCLUSION: [u8; 32] = ascii_domain(b"bridge.withdrawal-exclusion.v1");
+
+    /// `"bridge.clock-observation.v1"`, zero-padded. It tags a bridge
+    /// operator's observation of a finalized Solana `Clock`.
+    pub const CLOCK_OBSERVATION: [u8; 32] = ascii_domain(b"bridge.clock-observation.v1");
 }
 
 const MAX_TAG_LEN: usize = 32;

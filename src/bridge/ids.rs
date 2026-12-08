@@ -118,6 +118,12 @@ byte_newtype!(
 );
 
 byte_newtype!(
+    /// SHA-256 of the raw data of a Solana `Clock` sysvar account.
+    SolanaClockDigest,
+    32
+);
+
+byte_newtype!(
     /// A Proof account identifier: `keccak256(solana_pubkey)[12..]`.
     ProofOwner,
     20

@@ -40,9 +40,10 @@ name = "proof-wire"
 # query_v2::DepositReceiptLimit, the /v2/bridge/receipt-limit view of the
 # stored SetDepositReceiptLimit caps. No existing bytes change -> MINOR.
 #
-# Unreleased: additive clock observation signing bytes and standalone signed
-# observation format. No action, event, or read carries an observation.
-# No existing bytes change -> MINOR.
+# Unreleased: additive clock observation signing bytes (216 bytes, domain
+# bridge.clock-observation.v1, binding the SHA-256 of the Clock sysvar data)
+# and standalone signed observation format. No action, event, or read carries
+# an observation. No existing bytes change -> MINOR.
 #
 # Unreleased: v2 PositionSummary adds optional valuation_price and book_restricted
 # map keys (MINOR). Legacy AccountInfo/PositionBrief arrays are unchanged.

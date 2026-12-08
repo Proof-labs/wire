@@ -1,28 +1,40 @@
 use super::*;
 
+/// 32 consecutive byte values from `start`, so the vector pins byte order
+/// inside every hash field.
+fn run(start: u8) -> [u8; 32] {
+    std::array::from_fn(|offset| {
+        let offset = u8::try_from(offset).expect("a 32-byte field offset fits u8");
+        start.wrapping_add(offset)
+    })
+}
+
 fn observation() -> ClockObservation {
     ClockObservation {
-        chain_id: ProofChainId::new([0x0c; 32]),
-        solana_genesis_hash: SolanaGenesisHash::new([0x61; 32]),
-        deployment_id: DeploymentId::new([0xd1; 32]),
-        finalized_blockhash: SolanaBlockhash::new([0xb2; 32]),
+        chain_id: ProofChainId::new(run(0x00)),
+        solana_genesis_hash: SolanaGenesisHash::new(run(0x20)),
+        deployment_id: DeploymentId::new(run(0x40)),
+        finalized_blockhash: SolanaBlockhash::new(run(0x60)),
+        clock_digest: SolanaClockDigest::new(run(0x80)),
         finalized_slot: Slot::new(0x0102_0304_0506_0708),
-        unix_timestamp: UnixSeconds::new(1_800_000_000),
-        registry_epoch: RegistryEpoch::new(4),
+        unix_timestamp: UnixSeconds::new(-1_800_000_000),
+        registry_epoch: RegistryEpoch::new(0x0a0b_0c0d_0e0f_1011),
     }
 }
 
 // Regenerate independently with Python's struct:
-// print(struct.pack("<32s32s32s32s32sQqQ", b"bridge.clock-observation.v1",
-//                   b"\x0c"*32, b"\x61"*32, b"\xd1"*32, b"\xb2"*32,
-//                   0x0102030405060708, 1_800_000_000, 4).hex())
+// run = lambda start: bytes(range(start, start + 32))
+// print(struct.pack("<32s32s32s32s32s32sQqQ", b"bridge.clock-observation.v1",
+//                   run(0x00), run(0x20), run(0x40), run(0x60), run(0x80),
+//                   0x0102030405060708, -1_800_000_000, 0x0a0b0c0d0e0f1011).hex())
 const GOLDEN_HEX: &str = concat!(
     "6272696467652e636c6f636b2d6f62736572766174696f6e2e76310000000000",
-    "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c",
-    "6161616161616161616161616161616161616161616161616161616161616161",
-    "d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1",
-    "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
-    "080706050403020100d2496b000000000400000000000000",
+    "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+    "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+    "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
+    "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+    "808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9f",
+    "0807060504030201002eb694ffffffff11100f0e0d0c0b0a",
 );
 
 #[test]
@@ -49,6 +61,10 @@ fn every_field_changes_the_signed_bytes() {
         },
         ClockObservation {
             finalized_blockhash: SolanaBlockhash::new([0xb3; 32]),
+            ..observation
+        },
+        ClockObservation {
+            clock_digest: SolanaClockDigest::new([0xc4; 32]),
             ..observation
         },
         ClockObservation {
@@ -86,13 +102,14 @@ fn signed_observation_matches_the_positional_messagepack_layout() {
         signature: OperatorSignature::new([0xab; 64]),
     };
     let positional = (
-        [0x0c_u8; 32],
-        [0x61_u8; 32],
-        [0xd1_u8; 32],
-        [0xb2_u8; 32],
+        run(0x00),
+        run(0x20),
+        run(0x40),
+        run(0x60),
+        run(0x80),
         0x0102_0304_0506_0708_u64,
         -2_i64,
-        4_u64,
+        0x0a0b_0c0d_0e0f_1011_u64,
     );
     let bytes = rmp_serde::to_vec(&signed).expect("signed observation encodes");
     let expected = rmp_serde::to_vec(&(positional, [0xab_u8; 64].as_slice()))
@@ -119,7 +136,7 @@ fn a_signature_over_the_golden_bytes_does_not_verify_for_another_observation() {
         .verify_strict(&observed.encode(), &signature)
         .is_ok());
     let other = ClockObservation {
-        unix_timestamp: UnixSeconds::new(1_800_000_001),
+        unix_timestamp: UnixSeconds::new(-1_799_999_999),
         ..observed
     };
     assert!(key
