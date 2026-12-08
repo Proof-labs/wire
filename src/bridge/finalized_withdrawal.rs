@@ -6,7 +6,12 @@
 //! a Solana transaction signature is part of the commitment.
 
 use super::fields::{read_array, read_u64};
-use super::{DeploymentId, Hasher, Slot, SolanaPubkey, WithdrawalId};
+use super::{DeploymentId, Hasher, RegistryEpoch, Slot, SolanaPubkey, WithdrawalId};
+
+const VOTE_DOMAIN: &[u8] = b"proof.bridge.terminal-quorum.v1";
+const VOTE_CHAIN_END: usize = VOTE_DOMAIN.len() + 32;
+const VOTE_EPOCH_END: usize = VOTE_CHAIN_END + 8;
+const VOTE_TIME_END: usize = VOTE_EPOCH_END + 8;
 
 /// SHA-256 of the canonical withdrawal authorization bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -129,6 +134,32 @@ impl FinalizedWithdrawalEvidenceV1 {
     pub const DOMAIN: [u8; 32] = super::domains::FINALIZED_WITHDRAWAL;
     /// The exact encoded length.
     pub const ENCODED_LEN: usize = 145;
+
+    /// The preimage an operator signs to attest to this terminal evidence.
+    ///
+    /// The domain and Proof chain ID precede the Proof registry epoch and
+    /// signing time in big-endian order. The evidence encoding is unchanged.
+    /// This does not encode a transaction or establish finality.
+    #[must_use]
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "fixed offsets in a fixed-width preimage"
+    )]
+    pub fn vote_message(
+        &self,
+        chain_id: &[u8; 32],
+        registry_epoch: RegistryEpoch,
+        signed_at_ms: u64,
+    ) -> [u8; VOTE_TIME_END + Self::ENCODED_LEN] {
+        let mut message = [0; VOTE_TIME_END + Self::ENCODED_LEN];
+        message[..VOTE_DOMAIN.len()].copy_from_slice(VOTE_DOMAIN);
+        message[VOTE_DOMAIN.len()..VOTE_CHAIN_END].copy_from_slice(chain_id);
+        message[VOTE_CHAIN_END..VOTE_EPOCH_END]
+            .copy_from_slice(&registry_epoch.to_u64().to_be_bytes());
+        message[VOTE_EPOCH_END..VOTE_TIME_END].copy_from_slice(&signed_at_ms.to_be_bytes());
+        message[VOTE_TIME_END..].copy_from_slice(&self.encode());
+        message
+    }
 
     /// Construct evidence with a nonzero terminal slot and authorization digest.
     /// This does not verify the record or establish finality.

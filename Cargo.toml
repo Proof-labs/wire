@@ -1,10 +1,12 @@
 [package]
 name = "proof-wire"
 # Unreleased: additive wire change (queue withdrawal routes).
-# BridgeVoteRefusal and PayoutRecordRefusal append QueueWithdrawal, the
+# BridgeVoteRefusal and PayoutRecordRefusal add QueueWithdrawal, the
 # refusal of a legacy payout vote or payout record for a withdrawal that
 # has a committed queue route. ExecError codes are unchanged and every
 # pre-existing message still decodes -> MINOR.
+# FinalizedWithdrawalEvidenceV1 adds a signing preimage for terminal evidence.
+# No action is registered.
 #
 # Unreleased (BREAKING): deposit votes can carry the original deposit token
 # account. New BRIDGE_VOTE_KIND_DEPOSIT_CREDIT_V2 = 7, Action::VoteDepositV2
