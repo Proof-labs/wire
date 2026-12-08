@@ -1,5 +1,9 @@
 [package]
 name = "proof-wire"
+# Unreleased (BREAKING): query_v2::CommittedDepositCreditPage adds a required
+# scope (JournalScope), and next_cursor becomes an opaque JournalContinuation
+# instead of a DepositCreditPosition. Pages encoded by 17.0.0 do not decode.
+#
 # Unreleased: additive wire change (queue withdrawal routes).
 # BridgeVoteRefusal and PayoutRecordRefusal add QueueWithdrawal, the
 # refusal of a legacy payout vote or payout record for a withdrawal that
