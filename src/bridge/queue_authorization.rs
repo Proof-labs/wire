@@ -21,52 +21,9 @@
 //! genesis hash, Solana genesis hash, bridge program ID and mint (32 bytes
 //! each). The authorization digest is SHA-256 of all 205 bytes above.
 
-use core::num::NonZeroU64;
-
+pub use super::fields::{DebitHeight, HotAuthorityEpoch};
 use super::WithdrawalId;
 use super::{DeploymentId, Hasher, MicroUsdc, ProofOwner, SolanaPubkey, UnixSeconds, VaultTier};
-
-/// Proof block height at which the withdrawal debit was committed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct DebitHeight(NonZeroU64);
-
-impl DebitHeight {
-    /// Wrap a Proof block height; `None` for zero, which is not a block height.
-    #[must_use]
-    pub const fn new(height: u64) -> Option<Self> {
-        match NonZeroU64::new(height) {
-            Some(height) => Some(Self(height)),
-            None => None,
-        }
-    }
-
-    /// The raw height, for wire encoding.
-    #[must_use]
-    pub const fn to_u64(self) -> u64 {
-        self.0.get()
-    }
-}
-
-/// Solana hot-capability epoch number, not a Proof signer-registry epoch.
-/// Callers must check it against the active hot epoch record. V2 carries no
-/// slot: a retired epoch bounds its verification of a V2 request by the Unix
-/// expiry the bridge program computes at admission, not by a signed expiry slot.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HotAuthorityEpoch(u64);
-
-impl HotAuthorityEpoch {
-    /// Wrap a Solana hot-capability epoch number.
-    #[must_use]
-    pub const fn new(epoch: u64) -> Self {
-        Self(epoch)
-    }
-
-    /// The raw epoch number, for wire encoding.
-    #[must_use]
-    pub const fn to_u64(self) -> u64 {
-        self.0
-    }
-}
 
 /// Why an authorization or its admission time was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

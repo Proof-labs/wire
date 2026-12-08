@@ -13,7 +13,7 @@ use crate::bridge::tier::VaultTier;
 use crate::bridge::units::MicroUsdc;
 use borsh::{BorshDeserialize, BorshSerialize};
 
-pub use super::fields::{domains, Slot};
+pub use super::fields::{domains, Slot, UnixSeconds};
 use super::fields::{read_array, read_i64, read_u64};
 use super::finalized_withdrawal::WithdrawalAuthorizationDigest;
 
@@ -30,31 +30,6 @@ pub enum PayloadError {
     WrongDomain,
     /// The `vault_tier` byte matches no tier.
     UnknownVaultTier,
-}
-
-/// A Solana `Clock.unix_timestamp`: seconds, `i64` as the runtime reports it.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, BorshSerialize, BorshDeserialize,
-)]
-pub struct UnixSeconds(i64);
-
-impl UnixSeconds {
-    /// Wrap a raw timestamp.
-    #[must_use]
-    pub const fn new(seconds: i64) -> Self {
-        Self(seconds)
-    }
-
-    /// The raw timestamp, for wire encoding.
-    #[must_use]
-    pub const fn to_i64(self) -> i64 {
-        self.0
-    }
-
-    /// This timestamp advanced by `seconds`, refusing to wrap.
-    pub fn checked_add_seconds(self, seconds: i64) -> Option<Self> {
-        self.0.checked_add(seconds).map(Self)
-    }
 }
 
 /// Terminal state a withdrawal reached on Solana. Exactly two, mutually

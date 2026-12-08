@@ -41,7 +41,7 @@ pub mod withdrawal_exclusion;
 pub use deposit_sweep::DepositSweepAuthorizationV1;
 pub use epoch::{EpochError, RegistryEpoch};
 #[cfg(any(feature = "bridge", feature = "full"))]
-pub use fields::{domains, Slot};
+pub use fields::{domains, DebitHeight, HotAuthorityEpoch, Slot, UnixSeconds};
 #[cfg(any(feature = "bridge", feature = "full"))]
 pub use finalized_withdrawal::{
     FinalizedWithdrawalEvidenceDigest, FinalizedWithdrawalEvidenceError,
@@ -57,16 +57,18 @@ pub use ids::{
 pub use locator_suffix::{DepositTransferId, LocatorSuffix, ReservedInnerIndex};
 #[cfg(feature = "bridge")]
 pub use payload::{
-    BridgeReceiptV1, PayloadError, ReceiptQuorumKind, TerminalState, UnixSeconds,
-    WithdrawalAuthorizationV1,
+    BridgeReceiptV1, PayloadError, ReceiptQuorumKind, TerminalState, WithdrawalAuthorizationV1,
 };
 #[cfg(feature = "bridge")]
 pub use queue_authorization::{
-    AdmissionDeadlines, DebitHeight, HotAuthorityEpoch, QueueAuthorizationError,
-    WithdrawalAuthorizationV2,
+    AdmissionDeadlines, QueueAuthorizationError, WithdrawalAuthorizationV2,
 };
 #[cfg(feature = "bridge")]
 pub use tier::{UnknownVaultTier, VaultTier};
 pub use units::{MicroUsdc, UnitsError};
 #[cfg(any(feature = "bridge", feature = "full"))]
-pub use withdrawal_exclusion::{WithdrawalExclusionEvidenceV1, WithdrawalRequestIdentity};
+pub use withdrawal_exclusion::{
+    WithdrawalExclusionEvidenceDigest, WithdrawalExclusionEvidenceError,
+    WithdrawalExclusionEvidenceV1, WithdrawalExclusionMarker, WithdrawalRequestCommitment,
+    WithdrawalRequestIdentity,
+};

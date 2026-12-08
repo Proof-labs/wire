@@ -1,19 +1,53 @@
-//! Evidence bytes for the proposed [pre-admission exclusion] of a hot-route
-//! withdrawal. A missing account or an expired attempt is not exclusion.
+//! Evidence bytes for [pre-admission exclusion] of a Hot withdrawal.
 //!
-//! The codec matches the supplied request facts. It does not prove canonical
-//! PDA derivation, account closure, finality, time after the deadline, or
-//! closing authority.
+//! The codec checks request binding and the transition's recorded time.
+//! Callers independently verify the finalized exclusion at the canonical PDA
+//! of the original deployment. The observer's bank is not part of the evidence.
 //!
-//! [pre-admission exclusion]: https://github.com/Proof-labs/ProofOfBrain/pull/1087
+//! The request commitment is SHA-256 of this preimage:
+//!
+//! | Offset | Width | Field |
+//! | ---: | ---: | --- |
+//! | 0 | 32 | ASCII `bridge.hot-withdrawal-request.v1` |
+//! | 32 | 32 | Bridge program ID |
+//! | 64 | 32 | Original deployment ID |
+//! | 96 | 8 | Withdrawal ID (`u64`) |
+//! | 104 | 20 | Proof owner |
+//! | 124 | 32 | Solana destination owner |
+//! | 156 | 8 | Net amount (`u64`, micro-USDC) |
+//! | 164 | 8 | Frozen fee (`u64`, micro-USDC) |
+//! | 172 | 8 | Debit height (`u64`, nonzero) |
+//! | 180 | 8 | Request deadline (`i64`, Unix seconds) |
+//!
+//! Exclusion evidence encodes these fields:
+//!
+//! | Offset | Width | Field |
+//! | ---: | ---: | --- |
+//! | 0 | 32 | ASCII `bridge.withdrawal-exclusion.v1`, zero-padded |
+//! | 32 | 32 | Request commitment |
+//! | 64 | 8 | Exclusion slot (`u64`) |
+//! | 72 | 8 | Exclusion time (`i64`, Unix seconds) |
+//! | 80 | 32 | Closing authority |
+//! | 112 | 8 | Hot authority epoch (`u64`; zero is the initial epoch) |
+//!
+//! All integers are little-endian. The evidence digest is SHA-256 of all
+//! 120 bytes. The request commitment binds the deadline and identity, so the
+//! evidence does not repeat them. Unlike Paid and Cancelled evidence, it
+//! cannot name an admitted authorization digest. No Proof action accepts
+//! these bytes.
+//!
+//! [pre-admission exclusion]: https://github.com/Proof-labs/ProofOfBrain/blob/dev/delivery/epics/bridge-hot-sweep-and-withdrawals.md#pre-admission-deadline
 
-use super::fields::{domains, read_array};
-use super::{DeploymentId, Hasher, MicroUsdc, ProofOwner, Slot, SolanaPubkey, WithdrawalId};
+use super::fields::{domains, read_array, read_i64, read_u64};
+use super::{
+    DebitHeight, DeploymentId, Hasher, HotAuthorityEpoch, MicroUsdc, ProofOwner, Slot,
+    SolanaPubkey, UnixSeconds, WithdrawalId,
+};
 
-/// The immutable facts of a committed hot-route withdrawal.
+/// The immutable facts of a committed Hot withdrawal.
 ///
-/// The route is implicit in the domain. The deployment ID binds both chains,
-/// the bridge program and the mint. No queue attempt is needed.
+/// The domain identifies the Hot route. The original deployment ID binds both
+/// chains, the bridge program and the mint. No queue attempt is needed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WithdrawalRequestIdentity {
     /// The Solana bridge program.
@@ -31,16 +65,14 @@ pub struct WithdrawalRequestIdentity {
     /// The fee fixed at the Proof debit.
     pub fee_micro_usdc: MicroUsdc,
     /// The Proof block height of the committed debit.
-    pub debit_height: WithdrawalDebitHeight,
-    /// The admission address. The caller must establish that it is canonical.
-    pub withdrawal_address: SolanaPubkey,
+    pub debit_height: DebitHeight,
     /// The request deadline fixed at debit, not an attempt deadline.
-    pub request_deadline: WithdrawalRequestDeadline,
+    pub request_deadline: UnixSeconds,
 }
 
 impl WithdrawalRequestIdentity {
-    /// The zero-padded domain for the immutable hot-route request.
-    pub const DOMAIN: [u8; 32] = domains::WITHDRAWAL_REQUEST;
+    /// The domain for the immutable Hot request.
+    pub const DOMAIN: [u8; 32] = domains::HOT_WITHDRAWAL_REQUEST;
 
     /// SHA-256 of the domain followed by the fields in declaration order.
     /// Integers are little-endian. No attempt, epoch or observation enters
@@ -57,26 +89,23 @@ impl WithdrawalRequestIdentity {
             self.destination_owner.as_bytes(),
             &self.amount_micro_usdc.to_micro().to_le_bytes(),
             &self.fee_micro_usdc.to_micro().to_le_bytes(),
-            &self.debit_height.0.to_le_bytes(),
-            self.withdrawal_address.as_bytes(),
-            &self.request_deadline.0.to_le_bytes(),
+            &self.debit_height.to_u64().to_le_bytes(),
+            &self.request_deadline.to_i64().to_le_bytes(),
         ]))
     }
 }
-
-/// The Proof height of a withdrawal debit.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WithdrawalDebitHeight(pub u64);
-
-/// An immutable request deadline in Solana Unix seconds.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct WithdrawalRequestDeadline(pub i64);
 
 /// SHA-256 commitment to the immutable request, not an attempt authorization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct WithdrawalRequestCommitment([u8; 32]);
 
 impl WithdrawalRequestCommitment {
+    /// Wrap the commitment bytes read from a marker.
+    #[must_use]
+    pub const fn new(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
     /// The raw commitment bytes.
     #[must_use]
     pub const fn as_bytes(&self) -> &[u8; 32] {
@@ -84,9 +113,29 @@ impl WithdrawalRequestCommitment {
     }
 }
 
-/// The blockhash of the Solana bank named in an exclusion.
+/// Fields retained by the bridge's never-admitted exclusion marker.
+///
+/// This type carries record values, not proof of the account, its owner or
+/// finality.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ExclusionBlockhash(pub [u8; 32]);
+pub struct WithdrawalExclusionMarker {
+    /// Deployment in the marker header.
+    pub deployment_id: DeploymentId,
+    /// Withdrawal ID in the marker header.
+    pub withdrawal_id: WithdrawalId,
+    /// Request commitment retained by the marker.
+    pub request_commitment: WithdrawalRequestCommitment,
+    /// Request deadline retained by the marker.
+    pub request_deadline: UnixSeconds,
+    /// Slot of the exclusion transition.
+    pub excluded_at_slot: Slot,
+    /// Solana Unix time of the exclusion transition.
+    pub excluded_at_unix: UnixSeconds,
+    /// Hot authority that signed the exclusion instruction.
+    pub closing_authority: SolanaPubkey,
+    /// Solana Hot epoch at exclusion, not the Proof voting epoch.
+    pub hot_epoch: HotAuthorityEpoch,
+}
 
 /// Why the evidence bytes were refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,12 +151,40 @@ pub enum WithdrawalExclusionEvidenceError {
         /// The received tag, including its padding.
         actual: [u8; 32],
     },
-    /// The slot named the genesis bank.
-    ZeroFinalizedSlot,
-    /// The blockhash field was all zero bytes.
-    ZeroBlockhash,
+    /// The marker is for a different deployment than the original request.
+    DeploymentMismatch {
+        /// Deployment in the marker.
+        marker: DeploymentId,
+        /// Deployment in the committed request.
+        expected: DeploymentId,
+    },
+    /// The marker is for a different withdrawal than the original request.
+    WithdrawalIdMismatch {
+        /// Withdrawal ID in the marker.
+        marker: WithdrawalId,
+        /// Withdrawal ID in the committed request.
+        expected: WithdrawalId,
+    },
+    /// The marker's deadline differs from the original request deadline.
+    RequestDeadlineMismatch {
+        /// Deadline in the marker.
+        marker: UnixSeconds,
+        /// Deadline in the committed request.
+        expected: UnixSeconds,
+    },
+    /// The transition slot is zero.
+    ZeroExclusionSlot,
     /// The authority field was all zero bytes.
     ZeroClosingAuthority,
+    /// The commitment field was all zero bytes.
+    ZeroRequestCommitment,
+    /// Exclusion did not occur strictly after the request deadline.
+    NotAfterRequestDeadline {
+        /// Unix time of the exclusion transition.
+        excluded_at: UnixSeconds,
+        /// Deadline in the committed request.
+        deadline: UnixSeconds,
+    },
     /// The encoded commitment does not match the committed request.
     RequestCommitmentMismatch {
         /// The commitment in the evidence.
@@ -120,39 +197,105 @@ pub enum WithdrawalExclusionEvidenceError {
 /// A claimed finalized exclusion of a never-admitted request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WithdrawalExclusionEvidenceV1 {
-    /// Request facts from which the codec derives the commitment.
-    pub request: WithdrawalRequestIdentity,
-    /// The slot of the bank where the exclusion was observed.
-    pub finalized_slot: Slot,
-    /// The blockhash of that bank.
-    pub finalized_blockhash: ExclusionBlockhash,
-    /// The claimed signer of the close.
-    pub closing_authority: SolanaPubkey,
+    request: WithdrawalRequestIdentity,
+    marker: WithdrawalExclusionMarker,
 }
 
 impl WithdrawalExclusionEvidenceV1 {
     /// The zero-padded evidence domain, distinct from the request and terminal domains.
     pub const DOMAIN: [u8; 32] = domains::WITHDRAWAL_EXCLUSION;
     /// The exact encoded length.
-    pub const ENCODED_LEN: usize = 136;
+    pub const ENCODED_LEN: usize = 120;
 
-    /// Encode the domain, derived request commitment, finalized slot (LE),
-    /// blockhash and closing authority.
+    /// Check marker values against the independently supplied committed request.
+    ///
+    /// This does not authenticate either input. The caller must verify the
+    /// marker's finality, canonical address, program ownership and account
+    /// state, and supply the original committed request.
+    pub fn new<H: Hasher>(
+        committed: &WithdrawalRequestIdentity,
+        marker: WithdrawalExclusionMarker,
+    ) -> Result<Self, WithdrawalExclusionEvidenceError> {
+        use WithdrawalExclusionEvidenceError as Error;
+        if marker.deployment_id != committed.deployment_id {
+            return Err(Error::DeploymentMismatch {
+                marker: marker.deployment_id,
+                expected: committed.deployment_id,
+            });
+        }
+        if marker.withdrawal_id != committed.withdrawal_id {
+            return Err(Error::WithdrawalIdMismatch {
+                marker: marker.withdrawal_id,
+                expected: committed.withdrawal_id,
+            });
+        }
+        if marker.request_deadline != committed.request_deadline {
+            return Err(Error::RequestDeadlineMismatch {
+                marker: marker.request_deadline,
+                expected: committed.request_deadline,
+            });
+        }
+        if marker.excluded_at_slot.to_u64() == 0 {
+            return Err(Error::ZeroExclusionSlot);
+        }
+        if marker.closing_authority.as_bytes() == &[0; 32] {
+            return Err(Error::ZeroClosingAuthority);
+        }
+        if marker.request_commitment.as_bytes() == &[0; 32] {
+            return Err(Error::ZeroRequestCommitment);
+        }
+        if marker.excluded_at_unix <= committed.request_deadline {
+            return Err(Error::NotAfterRequestDeadline {
+                excluded_at: marker.excluded_at_unix,
+                deadline: committed.request_deadline,
+            });
+        }
+        let expected = committed.commitment::<H>();
+        if marker.request_commitment != expected {
+            return Err(Error::RequestCommitmentMismatch {
+                evidence: marker.request_commitment,
+                expected,
+            });
+        }
+        Ok(Self {
+            request: *committed,
+            marker,
+        })
+    }
+
+    /// The committed request matched by the evidence.
+    #[must_use]
+    pub const fn request(&self) -> &WithdrawalRequestIdentity {
+        &self.request
+    }
+
+    /// The exclusion marker values bound by the evidence. After decoding,
+    /// deployment, ID and deadline come from the supplied committed request.
+    #[must_use]
+    pub const fn marker(&self) -> &WithdrawalExclusionMarker {
+        &self.marker
+    }
+
+    /// Encode the domain, request commitment, exclusion slot and Unix time,
+    /// closing authority and Hot epoch. Integers are little-endian.
     #[must_use]
     #[allow(clippy::indexing_slicing)]
-    pub fn encode<H: Hasher>(&self) -> [u8; Self::ENCODED_LEN] {
+    pub fn encode(&self) -> [u8; Self::ENCODED_LEN] {
         use layout as L;
         let mut out = [0; Self::ENCODED_LEN];
         out[..L::COMMITMENT].copy_from_slice(&Self::DOMAIN);
-        out[L::COMMITMENT..L::SLOT].copy_from_slice(self.request.commitment::<H>().as_bytes());
-        out[L::SLOT..L::BLOCKHASH].copy_from_slice(&self.finalized_slot.to_u64().to_le_bytes());
-        out[L::BLOCKHASH..L::AUTHORITY].copy_from_slice(&self.finalized_blockhash.0);
-        out[L::AUTHORITY..].copy_from_slice(self.closing_authority.as_bytes());
+        out[L::COMMITMENT..L::SLOT].copy_from_slice(self.marker.request_commitment.as_bytes());
+        out[L::SLOT..L::UNIX].copy_from_slice(&self.marker.excluded_at_slot.to_u64().to_le_bytes());
+        out[L::UNIX..L::AUTHORITY]
+            .copy_from_slice(&self.marker.excluded_at_unix.to_i64().to_le_bytes());
+        out[L::AUTHORITY..L::EPOCH].copy_from_slice(self.marker.closing_authority.as_bytes());
+        out[L::EPOCH..].copy_from_slice(&self.marker.hot_epoch.to_u64().to_le_bytes());
         out
     }
 
     /// Check the fixed-width encoding and its commitment against independently
-    /// supplied `committed` facts. This compares bytes, not Solana state.
+    /// supplied `committed` facts. This compares bytes, not Solana state;
+    /// use [`Self::new`] to check the values of an independently read marker.
     pub fn decode<H: Hasher>(
         bytes: &[u8],
         committed: &WithdrawalRequestIdentity,
@@ -166,35 +309,28 @@ impl WithdrawalExclusionEvidenceV1 {
         if domain != Self::DOMAIN {
             return Err(Error::WrongDomain { actual: domain });
         }
-        let finalized_slot = u64::from_le_bytes(read_array(bytes, L::SLOT));
-        if finalized_slot == 0 {
-            return Err(Error::ZeroFinalizedSlot);
-        }
-        let finalized_blockhash = read_array(bytes, L::BLOCKHASH);
-        if finalized_blockhash == [0; 32] {
-            return Err(Error::ZeroBlockhash);
-        }
-        let closing_authority = read_array(bytes, L::AUTHORITY);
-        if closing_authority == [0; 32] {
-            return Err(Error::ZeroClosingAuthority);
-        }
-        let evidence = WithdrawalRequestCommitment(read_array(bytes, L::COMMITMENT));
-        let expected = committed.commitment::<H>();
-        if evidence != expected {
-            return Err(Error::RequestCommitmentMismatch { evidence, expected });
-        }
-        Ok(Self {
-            request: *committed,
-            finalized_slot: Slot::new(finalized_slot),
-            finalized_blockhash: ExclusionBlockhash(finalized_blockhash),
-            closing_authority: SolanaPubkey::new(closing_authority),
-        })
+        Self::new::<H>(
+            committed,
+            WithdrawalExclusionMarker {
+                deployment_id: committed.deployment_id,
+                withdrawal_id: committed.withdrawal_id,
+                request_deadline: committed.request_deadline,
+                request_commitment: WithdrawalRequestCommitment::new(read_array(
+                    bytes,
+                    L::COMMITMENT,
+                )),
+                excluded_at_slot: Slot::new(read_u64(bytes, L::SLOT)),
+                excluded_at_unix: UnixSeconds::new(read_i64(bytes, L::UNIX)),
+                closing_authority: SolanaPubkey::new(read_array(bytes, L::AUTHORITY)),
+                hot_epoch: HotAuthorityEpoch::new(read_u64(bytes, L::EPOCH)),
+            },
+        )
     }
 
     /// SHA-256 of the encoded exclusion evidence.
     #[must_use]
     pub fn digest<H: Hasher>(&self) -> WithdrawalExclusionEvidenceDigest {
-        WithdrawalExclusionEvidenceDigest(H::sha256(&[&self.encode::<H>()]))
+        WithdrawalExclusionEvidenceDigest(H::sha256(&[&self.encode()]))
     }
 }
 
@@ -213,9 +349,10 @@ impl WithdrawalExclusionEvidenceDigest {
 mod layout {
     pub const COMMITMENT: usize = 32;
     pub const SLOT: usize = COMMITMENT + 32;
-    pub const BLOCKHASH: usize = SLOT + 8;
-    pub const AUTHORITY: usize = BLOCKHASH + 32;
-    pub const END: usize = AUTHORITY + 32;
+    pub const UNIX: usize = SLOT + 8;
+    pub const AUTHORITY: usize = UNIX + 8;
+    pub const EPOCH: usize = AUTHORITY + 32;
+    pub const END: usize = EPOCH + 8;
 }
 
 const _: () = assert!(layout::END == WithdrawalExclusionEvidenceV1::ENCODED_LEN);
