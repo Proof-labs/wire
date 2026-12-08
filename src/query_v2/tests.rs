@@ -546,6 +546,47 @@ fn oracle_permissions_round_trip() {
 }
 
 #[test]
+fn journal_scope_and_continuation_round_trip_as_named_maps_and_bytes() {
+    let scope = JournalScope {
+        chain_id: Hash32([1; 32]),
+        genesis_fingerprint: GenesisFingerprint([2; 32]),
+        deployment_id: crate::bridge::DeploymentId::new([3; 32]),
+        generation: JournalGeneration([4; 32]),
+    };
+    let bytes = encode(&scope).expect("scope encodes");
+    assert_eq!(bytes.first(), Some(&fixmap(4)), "scope is a map");
+    for key in [
+        &b"chain_id"[..],
+        b"genesis_fingerprint",
+        b"deployment_id",
+        b"generation",
+    ] {
+        assert!(
+            bytes.windows(key.len()).any(|window| window == key),
+            "{key:?} is a map key"
+        );
+    }
+    assert_eq!(
+        decode::<JournalScope>(&bytes).expect("scope decodes"),
+        scope
+    );
+
+    let continuation = JournalContinuation(vec![0x01, 0xab, 0xcd]);
+    let bytes = encode(&continuation).expect("continuation encodes");
+    // bin8 is 0xc4, then the one-byte length, then the payload.
+    let mut bin8 = vec![0xc4, 3];
+    bin8.extend_from_slice(&[0x01, 0xab, 0xcd]);
+    assert_eq!(
+        bytes, bin8,
+        "a continuation is a MessagePack bin, not an array of integers"
+    );
+    assert_eq!(
+        decode::<JournalContinuation>(&bytes).expect("continuation decodes"),
+        continuation
+    );
+}
+
+#[test]
 fn config_views_distinguish_absent_fund_limits_from_zero() {
     #[derive(serde::Serialize)]
     struct PreviousConfig {
