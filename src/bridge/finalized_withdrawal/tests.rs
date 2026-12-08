@@ -1,7 +1,8 @@
 use super::layout as L;
 use crate::bridge::{
     DeploymentId, FinalizedWithdrawalEvidenceError as Error, FinalizedWithdrawalEvidenceV1,
-    FinalizedWithdrawalKind, Slot, SolanaPubkey, WithdrawalAuthorizationDigest, WithdrawalId,
+    FinalizedWithdrawalKind, RegistryEpoch, Slot, SolanaPubkey, WithdrawalAuthorizationDigest,
+    WithdrawalId,
 };
 
 const TERMINAL_STATES: [FinalizedWithdrawalKind; 2] = [
@@ -45,6 +46,23 @@ fn golden_bytes(discriminant: u8) -> Vec<u8> {
     bytes.extend([0xe8, 0xd7, 0xc6, 0xb5, 0xa4, 0x93, 0x92, 0x81]);
     bytes.push(discriminant);
     bytes
+}
+
+#[test]
+fn vote_message_matches_the_golden_preimage() {
+    let mut expected = b"proof.bridge.terminal-quorum.v1".to_vec();
+    expected.extend(96..128);
+    expected.extend([0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18]);
+    expected.extend([0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28]);
+    expected.extend(golden_bytes(1));
+
+    let chain_id = std::array::from_fn(|i| 96 | i as u8);
+    let message = evidence(FinalizedWithdrawalKind::Paid).vote_message(
+        &chain_id,
+        RegistryEpoch::new(0x1112_1314_1516_1718),
+        0x2122_2324_2526_2728,
+    );
+    assert_eq!(message.as_slice(), expected);
 }
 
 #[test]
