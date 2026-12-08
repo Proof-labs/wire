@@ -27,6 +27,12 @@ name = "proof-wire"
 # to build receipts and as_bytes() to read the raw digest. The raw authorization
 # digest() method, receipt bytes, signing hash and digest Borsh bytes are unchanged.
 #
+# Unreleased: additive fixed-width bridge evidence for the finalized exclusion
+# of a never-admitted withdrawal: WithdrawalExclusionEvidenceV1 under its own
+# domain, decoded only against an immutable request commitment that the codec
+# derives from the committed debit. No action, event or read carries this
+# evidence. No existing bytes change -> MINOR.
+#
 # Unreleased: additive fixed-width bridge evidence for Paid and Cancelled
 # withdrawals after admission. The evidence, bridge::Slot and bridge::domains
 # build under `full` and `bridge`. No existing bytes change (MINOR).

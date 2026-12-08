@@ -60,6 +60,14 @@ pub mod domains {
 
     /// Domain of the unsigned finalized withdrawal evidence commitment.
     pub const FINALIZED_WITHDRAWAL: [u8; 32] = ascii_domain(b"bridge.finalized-withdrawal.v1");
+
+    /// `"bridge.withdrawal-request.v1"`, zero-padded. It tags the immutable
+    /// hot-route request commitment.
+    pub const WITHDRAWAL_REQUEST: [u8; 32] = ascii_domain(b"bridge.withdrawal-request.v1");
+
+    /// `"bridge.withdrawal-exclusion.v1"`, zero-padded. It tags evidence for
+    /// a never-admitted withdrawal's exclusion.
+    pub const WITHDRAWAL_EXCLUSION: [u8; 32] = ascii_domain(b"bridge.withdrawal-exclusion.v1");
 }
 
 const MAX_TAG_LEN: usize = 32;

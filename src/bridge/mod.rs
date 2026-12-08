@@ -5,7 +5,7 @@
 //! The identity, epoch and unit newtypes also build under `full` (with serde
 //! instead of Borsh), so the engine's bridge actions, records and events
 //! carry the same types the payloads do; the Borsh payloads need `bridge`.
-//! `Slot`, the domain tags and finalized withdrawal evidence build under
+//! `Slot`, the domain tags and both withdrawal evidence codecs build under
 //! either feature.
 
 // bridge-core's lint set: these bytes are decoded on chain, where a panic aborts
@@ -34,6 +34,8 @@ pub mod queue_authorization;
 #[cfg(feature = "bridge")]
 pub mod tier;
 pub mod units;
+#[cfg(any(feature = "bridge", feature = "full"))]
+pub mod withdrawal_exclusion;
 
 #[cfg(feature = "bridge")]
 pub use deposit_sweep::DepositSweepAuthorizationV1;
@@ -66,3 +68,5 @@ pub use queue_authorization::{
 #[cfg(feature = "bridge")]
 pub use tier::{UnknownVaultTier, VaultTier};
 pub use units::{MicroUsdc, UnitsError};
+#[cfg(any(feature = "bridge", feature = "full"))]
+pub use withdrawal_exclusion::{WithdrawalExclusionEvidenceV1, WithdrawalRequestIdentity};
