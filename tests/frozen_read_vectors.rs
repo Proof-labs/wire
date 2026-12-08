@@ -13,7 +13,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use proof_wire::abci_event::AbciEventWriter;
-use proof_wire::query::{AccountInfo, BindingScenario, PositionBrief};
+use proof_wire::query::{AccountInfo, AuthoritiesSnapshot, BindingScenario, PositionBrief};
 use proof_wire::query_v2::{
     self, InsuranceFundDirectory, InsuranceFundLedger, InsuranceFundPosition, InsuranceFundState,
     InsurancePositionNotional, NotionalMicroUsdc, SettlementReferenceUnavailable,
@@ -24,7 +24,7 @@ use proof_wire::types::{
     FundingDeadBandBps, FundingInterestRate, FundingRate, MarkSourceMode, MarketConfig, MarketKind,
     OrderCancellation, OrderCancellations, OrderPlacement, OrderPlacements, Outcome, OwnerAddress,
     PendingTriggerDiscardReason, PlacementOutcome, PositionEpoch, PriceComparison, Side,
-    TimeInForce, TradeReason, TriggerLimb, TriggerSlippageBps, UnfilledReason,
+    SignerAddress, TimeInForce, TradeReason, TriggerLimb, TriggerSlippageBps, UnfilledReason,
 };
 use serde::{de::DeserializeOwned, Serialize};
 
@@ -605,6 +605,23 @@ fn event_info() -> EventInfo {
     }
 }
 
+fn authorities() -> AuthoritiesSnapshot {
+    AuthoritiesSnapshot {
+        relayer: Vec::new(),
+        oracle: vec![SignerAddress(OWNER), SignerAddress(COUNTERPARTY)],
+        cex_composite: Vec::new(),
+        custody: Vec::new(),
+        market_params: Vec::new(),
+        scheduled_ops: Vec::new(),
+    }
+}
+
+fn authorities_v2() -> query_v2::Authorities {
+    query_v2::Authorities {
+        oracle: vec![query_v2::Address(OWNER), query_v2::Address(COUNTERPARTY)],
+    }
+}
+
 #[test]
 fn every_event_vector_matches_its_fixture() {
     let events = folded_events();
@@ -622,6 +639,8 @@ fn every_event_vector_matches_its_fixture() {
 fn every_response_vector_matches_its_fixture() {
     assert_frozen("responses", "account_info", &account_info());
     assert_frozen_v2("account_v2", &account_v2());
+    assert_frozen("responses", "authorities", &authorities());
+    assert_frozen_v2("authorities_v2", &authorities_v2());
     assert_frozen("responses", "event_info", &event_info());
     assert_frozen("responses", "market_config", &market_config());
     assert_frozen("responses", "position_brief", &position_brief());
@@ -637,6 +656,8 @@ fn every_response_vector_matches_its_fixture() {
     let names = [
         "account_info",
         "account_v2",
+        "authorities",
+        "authorities_v2",
         "event_info",
         "market_config",
         "position_brief",

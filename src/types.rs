@@ -148,9 +148,7 @@ pub enum EventOracleSource {
     },
     /// No oracle rule: the admin quorum's `SettleEvent` names the outcome.
     /// Use for events with no on-chain price (e.g. "did Apple announce X?").
-    /// Records stored under the variant's earlier name decode to it.
     #[display("quorum_attested")]
-    #[serde(alias = "RelayerAttested")] // vocabulary-lint: allow
     QuorumAttested,
 }
 
@@ -873,10 +871,6 @@ pub enum AdminAction {
     ExecInsuranceFund(ExecInsuranceFund),
     /// Replace explicit partial-margin offset eligibility and rates.
     SetMarginOffsetPolicy(SetMarginOffsetPolicy),
-    /// Writes (or replaces) the deposit limits on `Deposit`: a per-deposit maximum and a protocol-wide
-    /// rolling-window cap. Either cap at 0 is off; absent configuration is
-    /// both off.
-    SetDepositLimit(SetDepositLimit),
     /// Voids an event: every binary and conditional on it settles in cash at
     /// the Yes price the quorum names.
     VoidEvent(VoidEvent),
@@ -898,8 +892,7 @@ pub enum AdminAction {
     /// vault withdrawals pay from and the wallet that collects its rent.
     /// Payout reports refuse while it is unset or names a different vault.
     SetBridgePayoutConfig(BridgePayoutConfig),
-    /// Writes the caps on what member votes may credit through `VoteDeposit`,
-    /// a ledger separate from `SetDepositLimit`.
+    /// Writes the caps on what member votes may credit through `VoteDeposit`.
     SetDepositReceiptLimit(SetDepositReceiptLimit),
     /// Changes a live market's settings with the checks of the outer
     /// `UpdateMarketFees` action. Executes only while the market is at the
@@ -1102,23 +1095,6 @@ pub struct SettleEvent {
     pub outcome: Outcome,
 }
 
-/// Payload of [`AdminAction::SetDepositLimit`]: bounds on what
-/// `Deposit` may credit. Executing it
-/// replaces the stored configuration. Each cap is independent and 0 turns it off, so a
-/// chain that never executes this action credits exactly as before.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SetDepositLimit {
-    /// Largest amount one `Deposit` may credit, in
-    /// microUSDC. 0 disables the per-deposit maximum.
-    pub per_deposit_max_micro_usdc: u64,
-    /// Most that all `Deposit` credits together may add
-    /// inside any rolling span of `window_secs`, in microUSDC, across every
-    /// account. 0 disables the window cap.
-    pub window_cap_micro_usdc: u64,
-    /// Rolling-window length in seconds. Must be >= 1.
-    pub window_secs: u32,
-}
-
 /// Payload of [`AdminAction::SetDepositReceiptLimit`]: bounds on what member
 /// votes may credit through `VoteDeposit`. The window is fixed once set.
 /// Each cap is independent and 0 turns it off.
@@ -1203,21 +1179,14 @@ pub struct SetOracleGuards {
 /// One operator-authority allowlist. On the `UpdateAuthoritySet` wire the
 /// domain is a serde variant *name* (externally tagged), so an unknown domain
 /// fails to decode rather than silently mis-targeting a set. The `#[repr(u8)]`
-/// discriminant is load-bearing for the presence-key bytes (`[prefix][cap]…`),
-/// not for the wire. `Oracle`/`Relayer` are the genesis-seeded presence sets;
-/// `Custody` is the capability set. `CexComposite`, `MarketParams` and
-/// `ScheduledOps` are retired: they stay here for decoding, the engine refuses
-/// any change naming them, and none of their discriminants (2, 5, 6) is ever
-/// reused.
+/// discriminant is the value `AuthoritySetUpdated.domain` carries. The oracle
+/// list is the only one left: discriminants 2 to 6 named the retired
+/// composite-feeder, relayer, custody, market-settings and
+/// scheduled-operations lists, no longer decode, and are never reused.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AuthorityDomain {
     Oracle = 1,
-    CexComposite = 2,
-    Relayer = 3,
-    Custody = 4,
-    MarketParams = 5,
-    ScheduledOps = 6,
 }
 
 /// Payload of [`AdminAction::UpdateAuthoritySet`]: the target domain and the
@@ -1284,7 +1253,7 @@ pub enum AdminBatchItem {
 /// action: the discriminant stays in [`AdminActionType`] marked deprecated,
 /// no `AdminAction` arm carries it, and the byte ledger keeps its row as
 /// `retired`.
-pub const RETIRED_ADMIN_TAGS: &[u8] = &[0x03, 0x10, 0x15];
+pub const RETIRED_ADMIN_TAGS: &[u8] = &[0x03, 0x10, 0x15, 0x1C];
 
 /// Stable discriminant for the closed [`AdminAction`] namespace.
 ///
@@ -1345,8 +1314,9 @@ pub enum AdminActionType {
     ExecInsuranceFund = 26,
     /// Replaces the explicit partial-margin offset policy.
     SetMarginOffsetPolicy = 27,
-    /// Writes (or replaces) the `Deposit` per-deposit
-    /// maximum and rolling-window cap. Both default off.
+    #[deprecated(
+        note = "retired with the direct Deposit it bounded; no AdminAction arm, never reassigned"
+    )]
     SetDepositLimit = 28,
     /// Voids an event at a quorum-set Yes price.
     VoidEvent = 29,
@@ -1394,7 +1364,6 @@ impl AdminAction {
             Self::SetOperatorReceiptRegistry(_) => AdminActionType::SetOperatorReceiptRegistry,
             Self::SetLiquidationConfig(_) => AdminActionType::SetLiquidationConfig,
             Self::SetMarginOffsetPolicy(_) => AdminActionType::SetMarginOffsetPolicy,
-            Self::SetDepositLimit(_) => AdminActionType::SetDepositLimit,
             Self::VoidEvent(_) => AdminActionType::VoidEvent,
             Self::SettleEvent(_) => AdminActionType::SettleEvent,
             Self::SetMarketStatus(_) => AdminActionType::SetMarketStatus,
@@ -2458,39 +2427,6 @@ pub struct ConfigureOraclePolicy {
     pub effective_height: u64,
     #[serde(with = "crate::wire_bytes::vec")]
     pub bundle: Vec<u8>,
-}
-
-/// Direct deposit: credits `owner` with no Solana transfer behind it and no
-/// de-duplication. The signer must be custody-authorized, the credit counts
-/// against the deposit limits, and every signer is refused (code 158) on a
-/// chain with an operator receipt registry, where only bridge operator votes
-/// (`VoteDeposit`) credit deposits. Kept for tooling such as the devnet faucet
-/// and for tests.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Deposit {
-    #[serde(with = "crate::wire_bytes")]
-    pub owner: [u8; 20],
-    /// Amount in micro-USDC.
-    pub amount: u64,
-    /// The custody-authorized key that signs the credit.
-    #[serde(default)]
-    pub signer: [u8; 20],
-}
-
-/// Direct withdrawal: debits `owner` with no Solana transfer behind it. The
-/// signer must be custody-authorized, the debit counts against the owner's
-/// withdrawal window and margin check, and every signer is refused (code 158)
-/// on a chain with an operator receipt registry. Users withdraw through
-/// [`WithdrawRequest`], which bridge operator votes settle.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Withdraw {
-    #[serde(with = "crate::wire_bytes")]
-    pub owner: [u8; 20],
-    /// Amount in micro-USDC.
-    pub amount: u64,
-    /// The custody-authorized key that signs the debit.
-    #[serde(default)]
-    pub signer: [u8; 20],
 }
 
 /// Payload of [`AdminAction::CreateMarket`]: a market and its risk
@@ -3892,11 +3828,14 @@ impl fmt::Display for ConversionFallbackReason {
 
 /// The [`Event`] variants that are no longer emitted, kept so stored history
 /// decodes.
-pub const RETIRED_EVENTS: [&str; 4] = [
+pub const RETIRED_EVENTS: [&str; 7] = [
     "OrderPlaced",          // vocabulary-lint: allow
     "OrderCancelled",       // vocabulary-lint: allow
     "OrderRejected",        // vocabulary-lint: allow
     "MarketOrderProcessed", // vocabulary-lint: allow
+    "Deposited",
+    "Withdrawn",
+    "DepositLimitSet",
 ];
 
 /// Engine output events, emitted during transaction execution and end-of-block processing.
@@ -4002,12 +3941,17 @@ pub enum Event {
         maker_owner: [u8; 20],
         maker_fee: i64,
     },
+    /// Retired: a direct `Deposit` credit, no longer emitted; bridge
+    /// deposits emit `DepositConfirmed`. Kept so stored history decodes.
     Deposited {
         owner: [u8; 20],
         amount: u64,
         new_balance: u64,
         signer: Option<[u8; 20]>,
     },
+    /// Retired: a direct `Withdraw` debit, no longer emitted; withdrawals
+    /// emit `WithdrawRequested` and settle by operator votes. Kept so stored
+    /// history decodes.
     Withdrawn {
         owner: [u8; 20],
         amount: u64,
@@ -5013,9 +4957,8 @@ pub enum Event {
         rate_bps: PartialOffsetBps,
         resolution: OffsetResolutionTreatment,
     },
-    /// The admin quorum wrote (or replaced) the deposit limits.
-    /// Carries the full post-write configuration; a cap of
-    /// 0 is off.
+    /// Retired: the admin quorum wrote (or replaced) the direct `Deposit`
+    /// limits, no longer emitted. Kept so stored history decodes.
     DepositLimitSet {
         per_deposit_max_micro_usdc: u64,
         window_cap_micro_usdc: u64,
@@ -5716,11 +5659,6 @@ pub enum ExecError {
     InsuranceAmountExceedsI64 {
         amount: u64,
     },
-    /// A direct withdrawal names a pool's insurance account; its cash leaves
-    /// only through `WithdrawInsuranceFund`.
-    InsuranceAccountWithdrawal {
-        pool_id: InsurancePoolId,
-    },
     /// An `ExecInsuranceFund` action was refused.
     InsuranceActionRefused {
         pool_id: InsurancePoolId,
@@ -5755,19 +5693,6 @@ pub enum ExecError {
     LiquidationBatchOverBudget {
         positions: u64,
         budget: u64,
-    },
-    /// A `ConfirmDeposit` or `Deposit` would credit more than
-    /// the governance-set deposit limits allow.
-    DepositLimitExceeded {
-        /// The amount the deposit would have credited.
-        attempted: u64,
-        /// The cap that refused it: the per-deposit maximum, or the
-        /// window cap when `window_frees_at_ms` is set.
-        cap: u64,
-        /// `None` when the per-deposit maximum refused the deposit. For the
-        /// rolling-window cap, the unix ms at which the oldest in-window
-        /// credit ages out, the first moment any capacity returns.
-        window_frees_at_ms: Option<u64>,
     },
     /// `AttachConditional` names an underlying in another insurance pool than
     /// the event's binaries; an event and its conditionals share one pool.
@@ -5863,15 +5788,6 @@ pub enum ExecError {
         /// The market's settings sequence.
         stored: MarketSettingsSequence,
     },
-    /// `UpdateAuthoritySet` names a retired authority list (the composite
-    /// feeder or scheduled operations). No action reads either list, so a
-    /// change to one is refused at proposal and at execution.
-    AuthorityDomainRetired {
-        domain: AuthorityDomain,
-    },
-    /// A direct `Deposit` or `Withdraw` on a chain with an operator receipt
-    /// registry: there only bridge operator votes move money in and out.
-    DirectCustodyClosed,
     /// A `ResolveEvent` for an event no `MarketOracle` rule decides: it
     /// settles only through the admin quorum's `SettleEvent` or `VoidEvent`.
     EventSettlesByQuorum {
@@ -6013,12 +5929,14 @@ impl ExecError {
             ExecError::LiquidationRefused(_) => 111,
             // 112 was InvalidPlpConfig, retired with the engine's
             // liquidity-provider backstop; never reassigned.
-            ExecError::InsuranceAccountWithdrawal { .. } => 113,
+            // 113 was InsuranceAccountWithdrawal, retired with the direct
+            // Withdraw it refused; never reassigned.
             ExecError::InsuranceActionRefused { .. } => 114,
             ExecError::LiquidationBatchTooManyOwners { .. } => 115,
             ExecError::LiquidationBatchOverBudget { .. } => 116,
             // 117-122 are claimed by open exchange#1184; not assigned here.
-            ExecError::DepositLimitExceeded { .. } => 123,
+            // 123 was DepositLimitExceeded, retired with the direct Deposit
+            // it refused; never reassigned.
             ExecError::EventPoolMismatch { .. } => 124,
             ExecError::ConditionalLotOffUnderlyingGrid { .. } => 125,
             // 126-129 are claimed by open exchange#1391, #1355 and #1298.
@@ -6048,8 +5966,11 @@ impl ExecError {
             ExecError::OwnerPendingWithdrawalsFull { .. } => 153,
             ExecError::PayoutRecordedForAnotherWithdrawal { .. } => 154,
             ExecError::MarketSettingsChanged { .. } => 155,
-            ExecError::AuthorityDomainRetired { .. } => 157,
-            ExecError::DirectCustodyClosed => 158,
+            // 157 was AuthorityDomainRetired, retired with the authority lists
+            // it named; an UpdateAuthoritySet naming one no longer decodes.
+            // Never reassigned.
+            // 158 was DirectCustodyClosed, retired with the direct Deposit
+            // and Withdraw; never reassigned.
             ExecError::EventSettlesByQuorum { .. } => 159,
             ExecError::InternalError(_) => 255,
         }
@@ -6210,12 +6131,6 @@ impl ExecError {
                  configured per-account cap (CU-06 withdrawal limit). The attempted debit, the \
                  cap, and the moment the oldest in-window outflow expires are on the error's \
                  Display and log; capacity returns gradually as in-window outflows age out."
-            }
-            ExecError::DepositLimitExceeded { .. } => {
-                "The Deposit would credit more than the governance-set deposit \
-                 limits allow: either the per-deposit maximum, or the protocol-wide cap on deposits \
-                 credited inside the rolling window. The amount, the cap, and (for the window cap) the \
-                 moment the oldest in-window credit ages out are on the error's Display and log."
             }
             ExecError::SubAccountNotFound => {
                 "No sub-account exists in the registry for the given master address and sub-account id."
@@ -6419,9 +6334,6 @@ impl ExecError {
             ExecError::AccountOrderCapReached { .. } => {
                 "Account already holds the maximum number of resting orders; cancel one before placing another."
             }
-            ExecError::InsuranceAccountWithdrawal { .. } => {
-                "Direct withdrawal names an insurance account; insurance cash leaves only through a governed insurance withdrawal."
-            }
             ExecError::InsuranceActionRefused { .. } => {
                 "Governed insurance action is undecodable, not canonical, not permitted for an insurance account, or not owned by the pool's insurance account."
             }
@@ -6482,12 +6394,6 @@ impl ExecError {
             }
             ExecError::MarketSettingsChanged { .. } => {
                 "A quorum UpdateMarketFees names a settings sequence its market is not at, as when the settings changed after the proposal was made. Re-read the market's settings_sequence and propose the change again."
-            }
-            ExecError::AuthorityDomainRetired { .. } => {
-                "UpdateAuthoritySet names a retired authority list (composite feeder, market parameters or scheduled operations). No action reads it; nothing was written."
-            }
-            ExecError::DirectCustodyClosed => {
-                "A direct Deposit or Withdraw on a chain with an operator receipt registry, where only bridge operator votes move money. Deposit through the bridge; withdraw with WithdrawRequest."
             }
             ExecError::EventSettlesByQuorum { .. } => {
                 "ResolveEvent for an event no MarketOracle rule decides. Settle it through the admin quorum's SettleEvent or VoidEvent."
@@ -6868,24 +6774,6 @@ impl fmt::Display for ExecError {
                  per-account cap of {cap}; the oldest in-window outflow expires at unix ms \
                  {oldest_expires_at_ms}"
             ),
-            ExecError::DepositLimitExceeded {
-                attempted,
-                cap,
-                window_frees_at_ms: None,
-            } => write!(
-                f,
-                "deposit limit exceeded: {attempted} microUSDC is above the per-deposit maximum \
-                 of {cap}"
-            ),
-            ExecError::DepositLimitExceeded {
-                attempted,
-                cap,
-                window_frees_at_ms: Some(frees_at),
-            } => write!(
-                f,
-                "deposit limit exceeded: {attempted} microUSDC would pass the rolling-window \
-                 deposit cap of {cap}; the oldest in-window credit ages out at unix ms {frees_at}"
-            ),
             ExecError::BridgeReceiptRegistryInactive => {
                 write!(f, "bridge receipt registry inactive: operator custody phase not configured")
             }
@@ -6990,9 +6878,6 @@ impl fmt::Display for ExecError {
             ExecError::LiquidationRefused(refusal) => {
                 write!(f, "liquidation refused: {refusal}")
             }
-            ExecError::InsuranceAccountWithdrawal { pool_id } => {
-                write!(f, "pool {} insurance account cannot be withdrawn directly", pool_id.0)
-            }
             ExecError::InsuranceActionRefused { pool_id, reason } => {
                 write!(f, "pool {} insurance action refused: {reason}", pool_id.0)
             }
@@ -7041,13 +6926,6 @@ impl fmt::Display for ExecError {
                 f,
                 "market {market} is at settings sequence {stored}, the proposal names {predecessor}"
             ),
-            ExecError::AuthorityDomainRetired { domain } => {
-                write!(f, "authority domain {domain:?} is retired")
-            }
-            ExecError::DirectCustodyClosed => write!(
-                f,
-                "direct deposit and withdrawal are closed: bridge operators vote"
-            ),
             ExecError::EventSettlesByQuorum { event_id } => write!(
                 f,
                 "event {} has no oracle rule and settles by the admin quorum",
@@ -7071,14 +6949,14 @@ pub mod prelude {
         AccountFeeOverride, Action, AmendOrder, ApproveAgent, AtomicBasketLeg, AtomicBasketOrder,
         AttachConditional, AttachedConditional, Branch, CancelAllOrders, CancelClientOrder,
         CancelClientOrders, CancelOrder, CancelOrders, CancelReason, CancelReplaceOrder,
-        CancelTarget, CreateMarket, CreateSubAccount, Deposit, DepositLocator, Event,
-        EventOracleSource, EventStatus, ExecError, ExecuteTriggers, FillId, FundingSkipReason,
-        LiquidateAccounts, MarkSourceMode, MarketConfig, MarketId, MarketKind, MarketOracleGuards,
-        OpenInterest, OperatorReceiptRegistry, OracleRejectReason, Order, OrderCancellation,
-        OrderCancellations, OrderEntry, OrderId, OrderKind, OrderPlacement, OrderPlacements,
-        Outcome, PendingTriggerDiscardReason, PlaceOrder, PlaceOrders, PlacementOutcome, Position,
+        CancelTarget, CreateMarket, CreateSubAccount, DepositLocator, Event, EventOracleSource,
+        EventStatus, ExecError, ExecuteTriggers, FillId, FundingSkipReason, LiquidateAccounts,
+        MarkSourceMode, MarketConfig, MarketId, MarketKind, MarketOracleGuards, OpenInterest,
+        OperatorReceiptRegistry, OracleRejectReason, Order, OrderCancellation, OrderCancellations,
+        OrderEntry, OrderId, OrderKind, OrderPlacement, OrderPlacements, Outcome,
+        PendingTriggerDiscardReason, PlaceOrder, PlaceOrders, PlacementOutcome, Position,
         ResolveEvent, RevokeAgent, SetUserMarketLeverage, Side, SubAccount, SubAccountTransfer,
-        TimeInForce, TriggerRef, TxContext, Withdraw, WithdrawRequest, WithdrawalReceiptSidecar,
+        TimeInForce, TriggerRef, TxContext, WithdrawRequest, WithdrawalReceiptSidecar,
         WithdrawalRecord, WithdrawalStatus, BINARY_PRICE_MAX, DEFAULT_CEX_COMPOSITE_STALENESS_MS,
         DEFAULT_MAX_MARK_SPREAD_BPS, DEFAULT_MAX_ORACLE_DEVIATION_BPS,
         DEFAULT_STALE_LAST_GOOD_HARD_CAP_FACTOR, MARK_MIN_BOOK_NOTIONAL_UUSDC,

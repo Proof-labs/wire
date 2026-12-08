@@ -31,8 +31,10 @@ spelling derives from (`PlaceOrders`; JSON type `placeOrders`).
 | 0x03 | `OracleUpdate`                      | retired  |
 | 0x04 | `MarketOrder`                       | retired  |
   ↳ replaced by a `PlaceOrders` market entry (0x35).
-| 0x05 | `Deposit`                           | shipped  |
-| 0x06 | `Withdraw`                          | shipped  |
+| 0x05 | `Deposit`                           | retired  |
+  ↳ single-signer custody action, replaced by `VoteDeposit` (0x32).
+| 0x06 | `Withdraw`                          | retired  |
+  ↳ single-signer custody action, replaced by `WithdrawRequest` (0x08), settled by operator votes.
 | 0x07 | `CreateMarket`                      | retired  |
   ↳ single-key action, replaced by the admin action `CreateMarket` (admin tag 0x01).
 | 0x08 | `WithdrawRequest`                   | shipped  |
@@ -146,13 +148,13 @@ are not outer transaction action bytes.
 | 0x19 | `WithdrawInsuranceFund`           | quorum-authorized transfer from pool insurance accounts to a named account |
 | 0x1A | `ExecInsuranceFund`               | quorum executes one whitelisted action (agent approve/revoke, leverage, cancels, a `PlaceOrders` of reduce-only market orders) as a pool's insurance account |
 | 0x1B | `SetMarginOffsetPolicy`            | governed; replaces the explicit partial-margin offset policy (compare-and-set on its sequence) |
-| 0x1C | `SetDepositLimit`                 | governed; writes the `ConfirmDeposit` / `Deposit` per-deposit maximum and protocol-wide rolling-window cap (exchange#425); both off at 0 and when unset |
+| 0x1C | `SetDepositLimit`                 | retired  |
 | 0x1D | `VoidEvent`                       | governed; voids an event, settling every binary and conditional on it in cash at the quorum-set Yes price |
 | 0x1E | `SettleEvent`                     | governed; settles on the quorum's Yes or No a price event whose resolution window closed unresolved, or an event with no oracle rule from its settlement time |
 | 0x1F | `SetMarketStatus`                 | governed; moves a perpetual Trading to ReduceOnly, back, or ReduceOnly to Delisted (settles its positions at the last certified price and retires its oracle) |
 | 0x20 | `PauseBridge`                     | governed; sets the stored bridge halt flag — claims, payout reports and bridge votes refuse until `UnpauseBridge` (0x06) clears it. Tags 0x16-0x18 stay reserved for the partial-liquidation settings |
 | 0x21 | `SetBridgePayoutConfig`           | governed; writes the Squads payout vault and the ops rent wallet payout reports are checked against |
-| 0x22 | `SetDepositReceiptLimit`          | governed; writes the caps on vote-credited deposits (DEC-292), a ledger separate from `SetDepositLimit` |
+| 0x22 | `SetDepositReceiptLimit`          | governed; writes the caps on vote-credited deposits (DEC-292) |
 | 0x23 | `UpdateMarketFees`                | governed; `QuorumUpdateMarketFees`: `predecessor`, the `MarketSettingsSequence` the market was at when proposed (the v2 markets read serves it as `settings_sequence`), then `change`, a `MarketSettingsChange`: the settings to change, each optional; the quorum is the authorization. A proposal is refused with code 155 unless `predecessor` is the market's current sequence, and with code 9 (`UnknownMarket`) for a market that does not exist. Runs every settings check, and at execution fails with code 155 when the market's sequence has moved since the proposal. Every `UpdateMarketFees` that changes a setting moves the sequence up by one; `SetOracleGuards` does not. Vector `vectors/propose_update_market_fees.hex`: market 1, BTC on DevNet (`sz_decimals` 5), `max_open_interest` from 30,000 to 35,000 and every other field nil, so BTC keeps its other settings; `predecessor` 0, the sequence of a market with no settings change recorded |
 | 0x24 | `SetAccountFeeOverride`           | governed; `AccountFeeOverrideChange` (`account`, `taker_fee_bps`, `maker_fee_bps`, `seq`); the quorum is the authorization. A fee above 10,000 basis points that is not the revert sentinel `u32::MAX` is refused with code 42, and a `seq` at or below the account's stored one with code 43, both at proposal and again at execution, where another change may have taken the `seq`. Emits `AccountFeeOverrideSet`. `seq` only has to rise: by convention it is the proposal's time in milliseconds. Pending proposals for one account execute in `seq` order: once a higher `seq` executes, every pending lower one fails with code 43. Vector `vectors/propose_set_account_fee_override.hex`: account `0xDD…DD`, taker 3 and maker 0 basis points, `seq` 1 |
 | 0x25 | `SetWithdrawalPolicy`             | governed; writes the `WithdrawalPolicy` (`fee_micro_usdc`, `min_withdrawal_micro_usdc`) every later `WithdrawRequest` uses; a minimum below the fee is refused. Emits `WithdrawalPolicySet`. Frozen vector in `codec.rs` (`set_withdrawal_policy_wire_vector_frozen`): $1 fee, $2 minimum |
@@ -180,8 +182,9 @@ hash commits it, so it can never be repurposed regardless of when it
 activates. Tag `0x03` was `CreateImpactMarket`, retired with the conditional
 family in 2.0.0; historical proposal hashes commit it, so it is never
 reassigned. Tag `0x10` was `SetPlpConfig`, retired with the engine's
-liquidity-provider backstop, and tag `0x15` was `EnableSubAccounts`, retired
-when sub-accounts became always on; neither is ever reassigned.
+liquidity-provider backstop, tag `0x15` was `EnableSubAccounts`, retired
+when sub-accounts became always on, and tag `0x1C` was `SetDepositLimit`,
+retired with the direct `Deposit` it bounded; none is ever reassigned.
 
 Tag `0x11` (`SetLiquidationConfig`) claims the RT-01 reservation. Its one
 record lives under state prefix `0x68`; genesis and the upgrade that introduces

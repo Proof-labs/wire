@@ -8,7 +8,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use proof_wire::abci_event::AbciEventWriter;
-use proof_wire::query::{AccountInfo, PositionBrief};
+use proof_wire::query::{AccountInfo, AuthoritiesSnapshot, PositionBrief};
 use proof_wire::types::{Event, EventInfo, MarketConfig};
 use serde::de::DeserializeOwned;
 
@@ -46,6 +46,7 @@ fn decode_response(bytes: &[u8], wire_type: &str) -> Result<(), String> {
         "event_info" => decode_as::<EventInfo>(bytes).map(|_| ()),
         "market_config" => decode_as::<MarketConfig>(bytes).map(|_| ()),
         "position_brief" => decode_as::<PositionBrief>(bytes).map(|_| ()),
+        "authorities" => decode_as::<AuthoritiesSnapshot>(bytes).map(|_| ()),
         other => Err(format!("no response type {other}")),
     }
 }
