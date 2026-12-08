@@ -1,7 +1,5 @@
 //! An event with no oracle rule is settled on the admin quorum's word: its
-//! oracle source is `QuorumAttested`. Stored records written under the
-//! source's earlier name still decode to it, and so does the v2 read model's
-//! earlier tag.
+//! oracle source is `QuorumAttested`.
 
 #![allow(clippy::expect_used)]
 
@@ -23,24 +21,14 @@ fn the_quorum_attested_source_encodes_under_its_name() {
     );
 }
 
+/// The v2 read model writes the source under its snake-case tag.
 #[test]
-fn a_stored_source_under_the_earlier_name_still_decodes() {
-    let earlier = "RelayerAttested"; // vocabulary-lint: allow
-    let decoded: EventOracleSource =
-        rmp_serde::from_slice(&unit_variant(earlier)).expect("the earlier name decodes");
-    assert_eq!(decoded, EventOracleSource::QuorumAttested);
-}
-
-/// The v2 read model's resolution source reads the earlier tag as the
-/// current one, so a client on this release reading a node from before the
-/// rename still sees a quorum-settled event, not `Unknown`.
-#[test]
-fn the_v2_resolution_source_reads_the_earlier_tag() {
-    let earlier = r#"{"type":"relayer_attested"}"#; // vocabulary-lint: allow
-    let decoded: ResolutionSource = serde_json::from_str(earlier).expect("the earlier tag reads");
-    assert_eq!(decoded, ResolutionSource::QuorumAttested);
+fn the_v2_resolution_source_writes_its_tag() {
+    let tag = r#"{"type":"quorum_attested"}"#;
     assert_eq!(
         serde_json::to_string(&ResolutionSource::QuorumAttested).expect("the source writes"),
-        r#"{"type":"quorum_attested"}"#
+        tag
     );
+    let decoded: ResolutionSource = serde_json::from_str(tag).expect("the tag reads");
+    assert_eq!(decoded, ResolutionSource::QuorumAttested);
 }

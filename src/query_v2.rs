@@ -195,8 +195,7 @@ pub enum ResolutionSource {
         strike_price: u64,
         comparison: PriceComparison,
     },
-    /// Read under its earlier tag too, from a node that predates the rename.
-    #[serde(alias = "relayer_attested")] // vocabulary-lint: allow
+    /// No oracle rule: the admin quorum's `SettleEvent` names the outcome.
     QuorumAttested,
     #[serde(other)]
     Unknown,
@@ -1125,12 +1124,7 @@ pub struct SignerRegistryInfo {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Authorities {
-    pub relayer: Vec<Address>,
     pub oracle: Vec<Address>,
-    pub cex_composite: Vec<Address>,
-    pub custody: Vec<Address>,
-    pub market_params: Vec<Address>,
-    pub scheduled_ops: Vec<Address>,
 }
 
 #[cfg(test)]

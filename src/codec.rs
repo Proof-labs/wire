@@ -166,17 +166,10 @@ macro_rules! define_actions {
 }
 
 define_actions! {
-    Deposit => 5,                // 0x05
-    Withdraw => 6,               // 0x06
     WithdrawRequest => 8,        // 0x08
     ApproveAgent => 12,          // 0x0C
     RevokeAgent => 13,           // 0x0D
-    // 0x01, 0x02, 0x03, 0x04, 0x07, 0x09, 0x0A, 0x0B, 0x0E, 0x0F, 0x10, 0x11,
-    // 0x12, 0x13, 0x14, 0x15, 0x17 and 0x18 are retired: see
-    // `RETIRED_ACTION_BYTES`. 0x09, 0x0A, 0x0B and 0x15 were the single-signer
-    // custody actions, replaced by operator votes; 0x07, 0x10 and 0x13 were the
-    // single-key market creation, market settings and account fee override,
-    // replaced by the admin actions of the same names.
+    // Retired bytes are listed in `RETIRED_ACTION_BYTES` and BYTES.md.
     SetUserMarketLeverage => 22, // 0x16
     CancelAllOrders => 25,       // 0x19
     CancelReplaceOrder => 26,    // 0x1A
@@ -230,8 +223,8 @@ impl EncodePayload for DepositVotePayload {
 /// never handed to a new action: `ActionType::try_from` rejects them and the
 /// byte ledger keeps their rows as `retired`.
 pub const RETIRED_ACTION_BYTES: &[u8] = &[
-    0x01, 0x02, 0x03, 0x04, 0x07, 0x09, 0x0A, 0x0B, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13, 0x14, 0x15,
-    0x17, 0x18, 0x22, 0x23, 0x24, 0x2E,
+    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x09, 0x0A, 0x0B, 0x0E, 0x0F, 0x10, 0x11, 0x12, 0x13,
+    0x14, 0x15, 0x17, 0x18, 0x22, 0x23, 0x24, 0x2E,
 ];
 
 /// State-independent transaction phase enforced once position triggers are
@@ -290,7 +283,6 @@ impl PartialOrd for BlockPhase {
 pub const fn action_block_phase(action_type: ActionType) -> BlockPhase {
     match action_type {
         ActionType::SubmitOracleObservation
-        | ActionType::Deposit
         // The custody actions share the credit-band phase: the payout record
         // and the bridge votes land before any settlement in the block.
         | ActionType::RecordWithdrawalPayout
@@ -307,7 +299,6 @@ pub const fn action_block_phase(action_type: ActionType) -> BlockPhase {
         | ActionType::CancelPositionTriggers
         | ActionType::ExecuteTriggers => BlockPhase::TriggerManagement,
         ActionType::PlaceOrders
-        | ActionType::Withdraw
         | ActionType::WithdrawRequest
         | ActionType::ResolveEvent
         | ActionType::SetUserMarketLeverage
@@ -428,12 +419,14 @@ impl crate::types::ActionBlob {
 
 /// The serialized `Action` variant names of retired action bytes, which a
 /// stored proposal may still hold.
-const RETIRED_ACTION_NAMES: [&str; 5] = [
+const RETIRED_ACTION_NAMES: [&str; 7] = [
     "PlaceOrder",        // vocabulary-lint: allow
     "CancelOrder",       // vocabulary-lint: allow
     "CancelClientOrder", // vocabulary-lint: allow
     "MarketOrder",       // vocabulary-lint: allow
     "ClosePosition",     // vocabulary-lint: allow
+    "Deposit",
+    "Withdraw",
 ];
 
 /// Byte buffer that always serializes as msgpack `bin` (0xc4/c5/c6),
@@ -994,9 +987,8 @@ mod tests {
     };
     use crate::types::{
         AccountFeeOverrideChange, AmendOrder, AmendOrders, ApproveAgent, CancelOrder,
-        CancelReplaceOrder, CreateMarket, CreateSubAccount, Deposit, OrderEntry, OrderKind,
-        OwnerAddress, PlaceOrder, RevokeAgent, Side, SubAccountTransfer, TimeInForce, Withdraw,
-        WithdrawRequest,
+        CancelReplaceOrder, CreateMarket, CreateSubAccount, OrderEntry, OrderKind, OwnerAddress,
+        PlaceOrder, RevokeAgent, Side, SubAccountTransfer, TimeInForce, WithdrawRequest,
     };
 
     fn test_key() -> ed25519_dalek::SigningKey {
@@ -1390,16 +1382,6 @@ mod tests {
                     take_profit: None,
                 },
             )),
-            Action::Deposit(Deposit {
-                owner: [0x11; 20],
-                amount: 1_000_000,
-                signer: [0xEE; 20],
-            }),
-            Action::Withdraw(Withdraw {
-                owner: [0x22; 20],
-                amount: 500_000,
-                signer: [0xEE; 20],
-            }),
             Action::WithdrawRequest(WithdrawRequest {
                 owner: [0x33; 20],
                 amount: 250_000,
@@ -2101,14 +2083,14 @@ mod tests {
     fn update_authority_set_wire_vector_frozen() {
         use crate::types::{AuthorityDomain, UpdateAuthoritySet};
         let action = AdminAction::UpdateAuthoritySet(UpdateAuthoritySet {
-            domain: AuthorityDomain::Relayer,
+            domain: AuthorityDomain::Oracle,
             add: vec![SignerAddress([0xB1; 20]), SignerAddress([0xB2; 20])],
             remove: vec![SignerAddress([0xA1; 20])],
         });
         let canonical = canonical_admin_action_bytes(&action).unwrap();
         assert_eq!(
             hex_string(&canonical),
-            "81b2557064617465417574686f7269747953657493a752656c6179657292dc0014ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1dc0014ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb291dc0014cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1",
+            "81b2557064617465417574686f7269747953657493a64f7261636c6592dc0014ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1ccb1dc0014ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb2ccb291dc0014cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1cca1",
             "frozen UpdateAuthoritySet wire vector drifted"
         );
         let (decoded, re_encoded) = canonicalize_admin_action(&canonical).unwrap();
@@ -2495,6 +2477,34 @@ mod tests {
                 Err(InsuranceActionRefusal::Retired)
             );
         }
+        // The direct custody actions, as protocol 19 encoded them.
+        #[derive(Serialize)]
+        struct StoredCustody {
+            #[serde(with = "crate::wire_bytes")]
+            owner: [u8; 20],
+            amount: u64,
+            signer: [u8; 20],
+        }
+        #[derive(Serialize)]
+        enum StoredCustodyAction {
+            Deposit(StoredCustody),
+            Withdraw(StoredCustody),
+        }
+        let custody = || StoredCustody {
+            owner: [0xAB; 20],
+            amount: 1,
+            signer: [0xCD; 20],
+        };
+        for stored in [
+            StoredCustodyAction::Deposit(custody()),
+            StoredCustodyAction::Withdraw(custody()),
+        ] {
+            let retired = rmp_serde::to_vec(&stored).expect("custody action encodes");
+            assert_eq!(
+                ActionBlob(retired).decode().map(|_| ()),
+                Err(InsuranceActionRefusal::Retired)
+            );
+        }
         let mut padded = blob.0.clone();
         // A trailing byte still decodes the same action but is not canonical.
         padded.push(0xC0);
@@ -2680,7 +2690,7 @@ mod tests {
         // Exhaustive by construction: a new variant breaks this match until
         // it is added here, and this test then demands its BYTES.md row in
         // the same commit — the ledger's contract.
-        const ALL_INNER_TAGS: [AdminActionType; 31] = [
+        const ALL_INNER_TAGS: [AdminActionType; 30] = [
             AdminActionType::CreateMarket,
             AdminActionType::UpdateAdminSignerRegistry,
             AdminActionType::Batch,
@@ -2702,7 +2712,6 @@ mod tests {
             AdminActionType::SetOperatorReceiptRegistry,
             AdminActionType::ExecInsuranceFund,
             AdminActionType::SetMarginOffsetPolicy,
-            AdminActionType::SetDepositLimit,
             AdminActionType::VoidEvent,
             AdminActionType::SettleEvent,
             AdminActionType::SetMarketStatus,
@@ -2736,7 +2745,6 @@ mod tests {
                 | AdminActionType::SetOperatorReceiptRegistry
                 | AdminActionType::ExecInsuranceFund
                 | AdminActionType::SetMarginOffsetPolicy
-                | AdminActionType::SetDepositLimit
                 | AdminActionType::VoidEvent
                 | AdminActionType::SettleEvent
                 | AdminActionType::SetMarketStatus
@@ -2750,7 +2758,8 @@ mod tests {
                 #[allow(deprecated)]
                 AdminActionType::CreateImpactMarket
                 | AdminActionType::SetPlpConfig
-                | AdminActionType::EnableSubAccounts => {
+                | AdminActionType::EnableSubAccounts
+                | AdminActionType::SetDepositLimit => {
                     panic!("a retired tag must not be listed as assigned")
                 }
             }
@@ -3400,16 +3409,6 @@ mod tests {
                     take_profit: None,
                 },
             )),
-            Action::Deposit(Deposit {
-                owner: [0xFF; 20],
-                amount: u64::MAX,
-                signer: [0xEE; 20],
-            }),
-            Action::Withdraw(Withdraw {
-                owner: [0xFF; 20],
-                amount: u64::MAX,
-                signer: [0xEE; 20],
-            }),
             Action::WithdrawRequest(WithdrawRequest {
                 owner: [0xFF; 20],
                 amount: u64::MAX,
@@ -3461,16 +3460,6 @@ mod tests {
                     take_profit: None,
                 },
             )),
-            Action::Deposit(Deposit {
-                owner: [0u8; 20],
-                amount: 0,
-                signer: [0xEE; 20],
-            }),
-            Action::Withdraw(Withdraw {
-                owner: [0u8; 20],
-                amount: 0,
-                signer: [0xEE; 20],
-            }),
             Action::WithdrawRequest(WithdrawRequest {
                 owner: [0u8; 20],
                 amount: 0,
@@ -3539,16 +3528,6 @@ mod tests {
                         )
                     },
                 )),
-                Action::Deposit(Deposit {
-                    owner,
-                    amount: i * 1000,
-                    signer: [0xEE; 20],
-                }),
-                Action::Withdraw(Withdraw {
-                    owner,
-                    amount: i * 500,
-                    signer: [0xEE; 20],
-                }),
                 Action::WithdrawRequest(WithdrawRequest {
                     owner,
                     amount: i * 200,
@@ -3733,8 +3712,6 @@ mod tests {
         let expected = [
             (ActionType::PlaceOrders, BlockPhase::Ordinary),
             (ActionType::CancelOrders, BlockPhase::TriggerManagement),
-            (ActionType::Deposit, BlockPhase::PriceCreditPrefix),
-            (ActionType::Withdraw, BlockPhase::Ordinary),
             (ActionType::WithdrawRequest, BlockPhase::Ordinary),
             (ActionType::ApproveAgent, BlockPhase::AgentAuthority),
             (ActionType::RevokeAgent, BlockPhase::AgentAuthority),
@@ -3983,16 +3960,6 @@ mod tests {
                     take_profit: None,
                 },
             )),
-            Action::Deposit(Deposit {
-                owner: [0; 20],
-                amount: 1,
-                signer: [0xEE; 20],
-            }),
-            Action::Withdraw(Withdraw {
-                owner: [0; 20],
-                amount: 1,
-                signer: [0xEE; 20],
-            }),
             Action::WithdrawRequest(WithdrawRequest {
                 owner: [0; 20],
                 amount: 1,
@@ -4031,10 +3998,10 @@ mod tests {
     #[test]
     fn test_v2_signature_verifies() {
         let key = test_signing_key();
-        let action = Action::Deposit(Deposit {
+        let action = Action::WithdrawRequest(WithdrawRequest {
             owner: [0xCC; 20],
             amount: 5000,
-            signer: [0xEE; 20],
+            solana_destination: [0xEE; 32],
         });
         let encoded =
             sign_and_encode_with_chain(&crate::crypto::UNBOUND_CHAIN_ID, &action, 99, &key)
@@ -4058,10 +4025,10 @@ mod tests {
     fn test_v2_wrong_key_fails_verification() {
         let key = test_signing_key();
         let wrong_key = ed25519_dalek::SigningKey::from_bytes(&[0x99; 32]);
-        let action = Action::Deposit(Deposit {
+        let action = Action::WithdrawRequest(WithdrawRequest {
             owner: [0xCC; 20],
             amount: 5000,
-            signer: [0xEE; 20],
+            solana_destination: [0xEE; 32],
         });
         let encoded =
             sign_and_encode_with_chain(&crate::crypto::UNBOUND_CHAIN_ID, &action, 99, &key)
@@ -4286,15 +4253,15 @@ mod tests {
                             take_profit: None,
                         },
                     )),
-                    4 => Action::Deposit(Deposit {
+                    4 => Action::WithdrawRequest(WithdrawRequest {
                         owner,
-                        amount: seq + 1,
-                        signer: [0xEE; 20],
+                        amount: seq + 3,
+                        solana_destination: [0x33; 32],
                     }),
-                    5 => Action::Withdraw(Withdraw {
+                    5 => Action::WithdrawRequest(WithdrawRequest {
                         owner,
-                        amount: seq + 1,
-                        signer: [0xEE; 20],
+                        amount: seq + 4,
+                        solana_destination: [0x44; 32],
                     }),
                     6 => Action::CancelAllOrders(CancelAllOrders {
                         owner,
@@ -4377,10 +4344,10 @@ mod tests {
         let key = test_signing_key();
 
         for i in 0u64..100 {
-            let action = Action::Deposit(Deposit {
+            let action = Action::WithdrawRequest(WithdrawRequest {
                 owner: crate::crypto::pubkey_to_owner(&key.verifying_key().to_bytes()),
                 amount: i + 1,
-                signer: [0xEE; 20],
+                solana_destination: [0xEE; 32],
             });
 
             let encoded =
