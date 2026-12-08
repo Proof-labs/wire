@@ -1,5 +1,7 @@
 //! Shared fields and readers for fixed-width bridge encodings.
 
+use core::num::NonZeroU64;
+
 #[cfg(feature = "bridge")]
 use borsh::{BorshDeserialize, BorshSerialize};
 
@@ -23,6 +25,69 @@ impl Slot {
     }
 }
 
+/// Proof block height at which the withdrawal debit was committed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DebitHeight(NonZeroU64);
+
+impl DebitHeight {
+    /// Wrap a Proof block height; `None` for zero, which is not a block height.
+    #[must_use]
+    pub const fn new(height: u64) -> Option<Self> {
+        match NonZeroU64::new(height) {
+            Some(height) => Some(Self(height)),
+            None => None,
+        }
+    }
+
+    /// The raw height, for wire encoding.
+    #[must_use]
+    pub const fn to_u64(self) -> u64 {
+        self.0.get()
+    }
+}
+
+/// A Solana `Clock.unix_timestamp`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "bridge", derive(BorshSerialize, BorshDeserialize))]
+pub struct UnixSeconds(i64);
+
+impl UnixSeconds {
+    /// Wrap a raw timestamp.
+    #[must_use]
+    pub const fn new(seconds: i64) -> Self {
+        Self(seconds)
+    }
+
+    /// The raw timestamp, for wire encoding.
+    #[must_use]
+    pub const fn to_i64(self) -> i64 {
+        self.0
+    }
+
+    /// This timestamp advanced by `seconds`, refusing to wrap.
+    pub fn checked_add_seconds(self, seconds: i64) -> Option<Self> {
+        self.0.checked_add(seconds).map(Self)
+    }
+}
+
+/// Solana Hot capability epoch, not a Proof signer-registry epoch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HotAuthorityEpoch(u64);
+
+impl HotAuthorityEpoch {
+    /// Wrap a Solana Hot capability epoch number.
+    #[must_use]
+    pub const fn new(epoch: u64) -> Self {
+        Self(epoch)
+    }
+
+    /// The raw epoch number, for wire encoding.
+    #[must_use]
+    pub const fn to_u64(self) -> u64 {
+        self.0
+    }
+}
+
 /// `N` bytes of `bytes` starting at `at`, for the fixed-offset decoders.
 // Bounds hold by each caller's `layout` end assert; the double slice avoids
 // offset arithmetic entirely.
@@ -37,7 +102,6 @@ pub(super) fn read_u64(bytes: &[u8], at: usize) -> u64 {
     u64::from_le_bytes(read_array(bytes, at))
 }
 
-#[cfg(feature = "bridge")]
 pub(super) fn read_i64(bytes: &[u8], at: usize) -> i64 {
     i64::from_le_bytes(read_array(bytes, at))
 }
@@ -61,9 +125,8 @@ pub mod domains {
     /// Domain of the unsigned finalized withdrawal evidence commitment.
     pub const FINALIZED_WITHDRAWAL: [u8; 32] = ascii_domain(b"bridge.finalized-withdrawal.v1");
 
-    /// `"bridge.withdrawal-request.v1"`, zero-padded. It tags the immutable
-    /// hot-route request commitment.
-    pub const WITHDRAWAL_REQUEST: [u8; 32] = ascii_domain(b"bridge.withdrawal-request.v1");
+    /// `"bridge.hot-withdrawal-request.v1"`, the immutable Hot request domain.
+    pub const HOT_WITHDRAWAL_REQUEST: [u8; 32] = ascii_domain(b"bridge.hot-withdrawal-request.v1");
 
     /// `"bridge.withdrawal-exclusion.v1"`, zero-padded. It tags evidence for
     /// a never-admitted withdrawal's exclusion.
