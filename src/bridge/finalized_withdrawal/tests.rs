@@ -80,6 +80,23 @@ fn paid_and_cancelled_match_golden_encodings() {
     }
 }
 
+#[cfg(feature = "full")]
+#[test]
+fn authorization_digest_uses_the_fixed_array_messagepack_shape() {
+    let bytes = [0x5au8; 32];
+    let digest = WithdrawalAuthorizationDigest::new(bytes);
+    let encoded = rmp_serde::to_vec(&digest).expect("digest encodes as MessagePack");
+    assert_eq!(
+        encoded,
+        rmp_serde::to_vec(&bytes).expect("fixed array encodes as MessagePack"),
+    );
+    assert_eq!(
+        rmp_serde::from_slice::<WithdrawalAuthorizationDigest>(&encoded)
+            .expect("fixed array decodes as a digest"),
+        digest,
+    );
+}
+
 #[cfg(feature = "rust-crypto")]
 #[test]
 fn paid_and_cancelled_match_golden_digests() {
