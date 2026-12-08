@@ -100,6 +100,24 @@ byte_newtype!(
 );
 
 byte_newtype!(
+    /// The chain identifier used in Proof transaction signing.
+    ProofChainId,
+    32
+);
+
+byte_newtype!(
+    /// The genesis hash identifying a Solana cluster.
+    SolanaGenesisHash,
+    32
+);
+
+byte_newtype!(
+    /// The blockhash identifying a Solana bank.
+    SolanaBlockhash,
+    32
+);
+
+byte_newtype!(
     /// A Proof account identifier: `keccak256(solana_pubkey)[12..]`.
     ProofOwner,
     20

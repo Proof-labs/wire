@@ -18,6 +18,8 @@
 )]
 
 #[cfg(feature = "bridge")]
+pub mod clock_observation;
+#[cfg(feature = "bridge")]
 pub mod deposit_sweep;
 pub mod epoch;
 #[cfg(any(feature = "bridge", feature = "full"))]
