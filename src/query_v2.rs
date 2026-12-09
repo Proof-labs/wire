@@ -10,9 +10,9 @@ pub use deposit_journal::*;
 use crate::bridge::DepositTokenAccount;
 use crate::market_settings::MarketSettingsSequence;
 use crate::types::{
-    ClientTriggerGroupId, ClientTriggerId, EventId, FundingRate, MarketId, MicroUsdc, OrderId,
-    PositionEpoch, ProposalId, RegistryEpoch, RegistryVersion, SignatureThreshold,
-    TriggerSlippageBps, WithdrawalId,
+    ClientTriggerGroupId, ClientTriggerId, EventId, FeeOverrideSeq, FundingRate, MarketId,
+    MicroUsdc, OrderId, PositionEpoch, ProposalId, RegistryEpoch, RegistryVersion,
+    SignatureThreshold, TriggerSlippageBps, WithdrawalId,
 };
 
 pub fn encode<T: Serialize>(view: &T) -> Result<Vec<u8>, rmp_serde::encode::Error> {
@@ -747,6 +747,11 @@ pub struct AccountLedger {
     pub fee_override: Option<FeeOverride>,
     pub rolling_volume: Option<RollingVolume>,
     pub positions: Vec<LedgerPosition>,
+    /// Highest fee-override `seq` accepted for the account; a quorum
+    /// `SetAccountFeeOverride` must name a higher one. `None` when the account
+    /// has never had one accepted, and on older responses.
+    #[serde(default)]
+    pub fee_override_seq: Option<FeeOverrideSeq>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

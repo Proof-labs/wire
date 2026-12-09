@@ -481,6 +481,7 @@ fn account_views_round_trip() {
                 entry_cost: 22,
                 pending_funding: -2,
             }],
+            fee_override_seq: Some(FeeOverrideSeq(1_765_000_000_000)),
         }],
         markets: Vec::new(),
         fee_pool_balance: Some(-1),
@@ -711,6 +712,51 @@ fn position_valuation_map_is_compatible_in_both_directions() {
     let new_bytes = encode(&current).expect("new position map encodes");
     assert_eq!(
         decode::<LegacyPositionSummary>(&new_bytes).expect("old reader ignores new keys"),
+        legacy
+    );
+    round_trip(&current);
+}
+
+#[test]
+fn fee_override_seq_is_compatible_in_both_directions() {
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct LegacyAccountLedger {
+        owner: Address,
+        balance: Option<u64>,
+        fees_accrued: Option<i64>,
+        fee_override: Option<FeeOverride>,
+        rolling_volume: Option<RollingVolume>,
+        positions: Vec<LedgerPosition>,
+    }
+    let legacy = LegacyAccountLedger {
+        owner: Address([3; 20]),
+        balance: Some(1),
+        fees_accrued: None,
+        fee_override: Some(FeeOverride {
+            taker_fee_bps: Some(4),
+            maker_fee_bps: None,
+        }),
+        rolling_volume: None,
+        positions: Vec::new(),
+    };
+    let old_bytes = encode(&legacy).expect("old account ledger encodes");
+    let mut current: AccountLedger = decode(&old_bytes).expect("new reader accepts old map");
+    assert_eq!(current.fee_override_seq, None, "a missing seq is not zero");
+    current.fee_override_seq = Some(FeeOverrideSeq(7));
+    let new_bytes = encode(&current).expect("new account ledger encodes");
+    /// The key alone, decoded as an untyped value so its encoding shows.
+    #[derive(Deserialize)]
+    struct SeqKey {
+        fee_override_seq: serde_json::Value,
+    }
+    let generic: SeqKey = decode(&new_bytes).expect("the seq key decodes untyped");
+    assert_eq!(
+        generic.fee_override_seq,
+        serde_json::json!(7),
+        "the seq is a bare integer under its key, not a one-element array"
+    );
+    assert_eq!(
+        decode::<LegacyAccountLedger>(&new_bytes).expect("old reader ignores the new key"),
         legacy
     );
     round_trip(&current);

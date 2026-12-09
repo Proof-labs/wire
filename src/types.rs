@@ -3574,6 +3574,12 @@ pub struct AccountFeeOverrideChange {
     pub seq: u64,
 }
 
+/// The highest `seq` the admin quorum's `SetAccountFeeOverride` has accepted
+/// for an account, stored at `keys::account_fee_override_seq(account)`. A
+/// later change must name a higher one. Serialized as the bare `u64`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct FeeOverrideSeq(pub u64);
+
 /// Status of a pending withdrawal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WithdrawalStatus {
