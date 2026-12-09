@@ -797,8 +797,9 @@ pub fn peek_action_type(bytes: &[u8]) -> Option<u8> {
 
 /// Read only the version and action tag from the admitted six-field fixarray
 /// envelope. This performs no allocation and never touches the payload. It is
-/// intentionally only a cheap pre-classifier; exact Tier-2 canonicality still
-/// comes from [`canonical_tier2_action_type`].
+/// intentionally only a cheap pre-classifier; whether a transaction takes the
+/// block's one Tier-2 slot comes from [`Action::is_tier2_capable`] on the
+/// canonical decode.
 pub fn peek_fixarray_action_type(bytes: &[u8]) -> Option<u8> {
     if bytes.first().copied()? != 0x96 {
         return None;
@@ -933,29 +934,76 @@ impl<'a> CanonicalTransaction<'a> {
         &self.decoded.action
     }
 
+    /// See [`Action::is_tier2_capable`].
+    pub fn is_tier2_capable(&self) -> bool {
+        self.decoded.action.is_tier2_capable()
+    }
+
     pub fn into_parts(self) -> (&'a [u8], DecodedTx) {
         (self.bytes, self.decoded)
     }
 }
 
+impl Action {
+    /// Whether this transaction counts against the block's one Tier-2 action:
+    /// a resolution, or an admin proposal or approval carrying an admin action
+    /// that settles a market or event. A proposal or approval counts whether
+    /// or not it reaches its threshold in this block, so the count depends on
+    /// the transaction bytes alone. The liquidation batch is bounded on its
+    /// own (one per block, `MAX_LIQUIDATE_ACCOUNTS_OWNERS` owners), so a
+    /// settlement in the block never holds it back.
+    pub const fn is_tier2_capable(&self) -> bool {
+        match self {
+            Self::ResolveEvent(_) => true,
+            Self::ProposeAdminAction(cmd) => cmd.action.is_tier2_capable(),
+            Self::ApproveAdminAction(cmd) => cmd.action.is_tier2_capable(),
+            // Listed one by one so a new action has to say whether it counts.
+            Self::WithdrawRequest(_)
+            | Self::ApproveAgent(_)
+            | Self::RevokeAgent(_)
+            | Self::SetUserMarketLeverage(_)
+            | Self::CancelAllOrders(_)
+            | Self::CancelReplaceOrder(_)
+            | Self::AmendOrder(_)
+            | Self::AtomicBasketOrder(_)
+            | Self::RejectAdminAction(_)
+            | Self::EmergencyAdminAction(_)
+            | Self::SetPositionTriggers(_)
+            | Self::CancelPositionTriggers(_)
+            | Self::CreateSubAccount(_)
+            | Self::SubAccountTransfer(_)
+            | Self::SubmitOracleObservation(_)
+            | Self::LiquidateAccounts(_)
+            | Self::ExecuteTriggers(_)
+            | Self::VoteWithdrawalPaid(_)
+            | Self::RecordWithdrawalPayout(_)
+            | Self::VoteDeposit(_)
+            | Self::VoteDepositV2(_)
+            | Self::VotePauseBridge(_)
+            | Self::VoteWithdrawalPayoutDead(_)
+            | Self::PlaceOrders(_)
+            | Self::CancelOrders(_)
+            | Self::CancelClientOrders(_)
+            | Self::AmendOrders(_) => false,
+        }
+    }
+}
+
 /// Return the semantic Tier-2 action type only when `bytes` are the exact
-/// canonical envelope this build emits. Proposal admission uses a lightweight
-/// Go parser, but FinalizeBlock repeats the rule in Rust so alternate
-/// MessagePack struct representations accepted by serde cannot bypass the
-/// block-work counter.
+/// canonical envelope this build emits and [`Action::is_tier2_capable`] holds
+/// for its action. Alternate MessagePack struct representations accepted by
+/// serde are not canonical, so they cannot bypass the block-work counter.
 pub fn canonical_tier2_action_type(bytes: &[u8]) -> Option<ActionType> {
     let action_type = ActionType::try_from(peek_fixarray_action_type(bytes)?).ok()?;
-    // Must stay the same set the node's block proposer classifies as Tier-2.
-    // A resolution missing here is admitted by the proposer as the block's one
-    // Tier-2 action and then not counted by the engine at finalize, which goes
-    // on to spend the automatic resolution allowance in the same block.
     if !matches!(
         action_type,
-        ActionType::ResolveEvent | ActionType::LiquidateAccounts
+        ActionType::ResolveEvent | ActionType::ProposeAdminAction | ActionType::ApproveAdminAction
     ) {
         return None;
     }
-    (canonical_action_type(bytes)? == action_type).then_some(action_type)
+    CanonicalTransaction::decode(bytes)
+        .filter(CanonicalTransaction::is_tier2_capable)
+        .map(|_| action_type)
 }
 
 /// Extract the seq number from a wire tx without deserializing the payload action.
@@ -3582,36 +3630,6 @@ mod tests {
         array16.extend_from_slice(&canonical[1..]);
         assert!(decode_tx(&array16).is_ok());
         assert_eq!(canonical_tier2_action_type(&array16), None);
-
-        // Without a height stamp: the form earlier protocol releases ran.
-        let unstamped_liquidation = encode_signed_tx(
-            &Action::LiquidateAccounts(LiquidateAccounts { owners: vec![] }),
-            0,
-            &[0; 32],
-            &[0; 64],
-        )
-        .unwrap();
-        assert_eq!(canonical_tier2_action_type(&unstamped_liquidation), None);
-
-        let signed_liquidation = encode_signed_tx(
-            &Action::LiquidateAccounts(LiquidateAccounts { owners: vec![] }),
-            1,
-            &[1; 32],
-            &[0; 64],
-        )
-        .unwrap();
-        assert_eq!(canonical_tier2_action_type(&signed_liquidation), None);
-
-        let unsorted_liquidation = encode_signed_tx(
-            &Action::LiquidateAccounts(LiquidateAccounts {
-                owners: vec![[2; 20], [1; 20]],
-            }),
-            1,
-            &[0; 32],
-            &[0; 64],
-        )
-        .unwrap();
-        assert_eq!(canonical_tier2_action_type(&unsorted_liquidation), None);
     }
 
     /// The Rust Tier-2 classifier must recognise the same actions the node's
@@ -3643,19 +3661,59 @@ mod tests {
         assert_eq!(canonical_tier2_action_type(&array16), None);
     }
 
-    /// Pins the Tier-2 set itself, so a resolution action added to one side of
-    /// the Rust/Go pair shows up here rather than as a block-work divergence.
-    /// The node's proposer must list the same actions.
+    /// Pins the Tier-2 set itself, so a settling action left out shows up here
+    /// rather than as a second settlement in one block. The node's proposer
+    /// asks the engine (`engine_tx_tier2_capable`), so both sides read this set.
     #[test]
     fn tier2_action_set_is_pinned() {
-        let tier2: Vec<(Action, ActionType)> = vec![(
-            Action::ResolveEvent(crate::types::ResolveEvent {
-                event_id: crate::types::EventId(7),
+        use crate::types::{
+            EventId, MarketStatus, ResolveEvent, SetMarketStatus, SettleEvent, VoidEvent,
+        };
+        let propose = |action: AdminAction| {
+            Action::ProposeAdminAction(ProposeAdminAction {
+                proposer: SignerAddress([0xA1; 20]),
+                registry_version: RegistryVersion(1),
+                action,
+            })
+        };
+        let approve = |action: AdminAction| {
+            Action::ApproveAdminAction(ApproveAdminAction {
+                approver: SignerAddress([0xA2; 20]),
+                proposal_id: ProposalId(1),
+                registry_version: RegistryVersion(1),
+                threshold: SignatureThreshold(3),
+                proposer: SignerAddress([0xA1; 20]),
+                created_height: 7,
+                created_ms: 1_000,
+                expiry_ms: 259_201_000,
+                action,
+                content_hash: [0xCC; 32],
+            })
+        };
+        let settle = AdminAction::SettleEvent(SettleEvent {
+            event_id: EventId(7),
+            outcome: Outcome::Yes,
+        });
+        let void = AdminAction::VoidEvent(VoidEvent {
+            event_id: EventId(7),
+            yes_price: 500_000,
+        });
+        let delist = AdminAction::SetMarketStatus(SetMarketStatus {
+            market: 1,
+            status: MarketStatus::Delisted,
+        });
+        let mut tier2: Vec<(Action, ActionType)> = vec![(
+            Action::ResolveEvent(ResolveEvent {
+                event_id: EventId(7),
                 outcome: Outcome::No,
                 signer: [0x33; 20],
             }),
             ActionType::ResolveEvent,
         )];
+        for action in [settle, void, delist] {
+            tier2.push((propose(action.clone()), ActionType::ProposeAdminAction));
+            tier2.push((approve(action), ActionType::ApproveAdminAction));
+        }
         for (action, expected) in tier2 {
             let encoded = encode_tx(&action, 1).unwrap();
             assert_eq!(
@@ -3664,26 +3722,69 @@ mod tests {
                 "{expected:?} must count against the block-work budget"
             );
         }
+        // The liquidation batch never takes the slot: a settlement in the
+        // block must not hold liquidations back.
         let liquidate = encode_liquidate_accounts_tx(vec![[1; 20]], height(1)).unwrap();
-        assert_eq!(
-            canonical_tier2_action_type(&liquidate),
-            Some(ActionType::LiquidateAccounts)
-        );
+        assert_eq!(canonical_tier2_action_type(&liquidate), None);
 
-        // Everything else stays outside the budget.
+        // A market status change other than delisting settles nothing.
+        for status in [
+            MarketStatus::Trading,
+            MarketStatus::ReduceOnly,
+            MarketStatus::Halted,
+        ] {
+            let change = AdminAction::SetMarketStatus(SetMarketStatus { market: 1, status });
+            assert_eq!(
+                canonical_tier2_action_type(
+                    &encode_tx(&approve(change), 1).expect("a status-change approval encodes")
+                ),
+                None,
+                "approving {status:?} must not count as Tier-2"
+            );
+        }
+
+        // Everything else stays outside the budget, including the admin
+        // proposals and approvals that carry no settling action.
         for action in all_action_variants() {
             let action_type = ActionType::try_from(action.encode_action().unwrap().action_type)
                 .expect("every emitted action type is known");
-            if matches!(
-                action_type,
-                ActionType::ResolveEvent | ActionType::LiquidateAccounts
-            ) {
+            if action_type == ActionType::ResolveEvent {
                 continue;
             }
             assert_eq!(
                 canonical_tier2_action_type(&encode_tx(&action, 1).unwrap()),
                 None,
                 "{action_type:?} must not count as Tier-2"
+            );
+        }
+    }
+
+    /// The node asks the engine about these four action types only, and
+    /// treats every other one as outside the Tier-2 slot without asking.
+    /// `LiquidateAccounts` is among them because an engine built before this
+    /// rule counts it, and the node falls back to that rule.
+    #[test]
+    fn only_four_action_types_can_take_the_tier2_slot() {
+        let asked = [
+            ActionType::ResolveEvent,
+            ActionType::LiquidateAccounts,
+            ActionType::ProposeAdminAction,
+            ActionType::ApproveAdminAction,
+        ];
+        for action in all_action_variants() {
+            let action_type = ActionType::try_from(
+                action
+                    .encode_action()
+                    .expect("every test action encodes")
+                    .action_type,
+            )
+            .expect("every emitted action type is known");
+            if asked.contains(&action_type) {
+                continue;
+            }
+            assert!(
+                !action.is_tier2_capable(),
+                "{action_type:?} must never count as Tier-2"
             );
         }
     }
@@ -3701,10 +3802,6 @@ mod tests {
         // The largest height takes the widest MessagePack integer.
         let tx = encode_liquidate_accounts_tx(owners, height(u64::MAX)).unwrap();
         assert_eq!(tx.len(), MAX_LIQUIDATE_ACCOUNTS_TX_BYTES);
-        assert_eq!(
-            canonical_tier2_action_type(&tx),
-            Some(ActionType::LiquidateAccounts)
-        );
     }
 
     #[test]

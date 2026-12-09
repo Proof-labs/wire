@@ -1379,6 +1379,42 @@ impl AdminAction {
     pub const fn action_tag(&self) -> u8 {
         self.action_type() as u8
     }
+
+    /// Whether executing this action cancels every resting order and settles
+    /// every position on a market or event, work that can reach the Tier-2
+    /// waterfall. Read from the action alone, never from chain state.
+    pub const fn is_tier2_capable(&self) -> bool {
+        match self {
+            Self::VoidEvent(_) | Self::SettleEvent(_) => true,
+            Self::SetMarketStatus(cmd) => matches!(cmd.status, MarketStatus::Delisted),
+            Self::CreateMarket(_)
+            | Self::UpdateAdminSignerRegistry(_)
+            | Self::CreateEvent(_)
+            | Self::AttachConditional(_)
+            | Self::Batch(_)
+            | Self::SetTriggerMarketConfig(_)
+            | Self::UnpauseBridge
+            | Self::UpdateAuthoritySet(_)
+            | Self::CancelAllOrdersForAccount(_)
+            | Self::ConfigureOraclePolicy(_)
+            | Self::SetOracleGuards(_)
+            | Self::ScheduleUpgrade(_)
+            | Self::CancelUpgrade(_)
+            | Self::FundInsuranceFund(_)
+            | Self::WithdrawInsuranceFund(_)
+            | Self::ExecInsuranceFund(_)
+            | Self::SetWithdrawalLimit(_)
+            | Self::SetOperatorReceiptRegistry(_)
+            | Self::SetLiquidationConfig(_)
+            | Self::SetMarginOffsetPolicy(_)
+            | Self::PauseBridge
+            | Self::SetBridgePayoutConfig(_)
+            | Self::SetDepositReceiptLimit(_)
+            | Self::UpdateMarketFees(_)
+            | Self::SetAccountFeeOverride(_)
+            | Self::SetWithdrawalPolicy(_) => false,
+        }
+    }
 }
 
 /// Replacement signer roster. The engine assigns the next registry version.
