@@ -1,5 +1,11 @@
 [package]
 name = "proof-wire"
+# Unreleased: additive read (the withdrawal-policy read). New
+# query_v2::WithdrawalPolicy, the /v2/bridge/withdrawal-policy view of the
+# policy a WithdrawRequest meets: the effective minimum net amount, the fee,
+# and whether both are the engine's default. No existing bytes change ->
+# MINOR.
+#
 # Unreleased (BREAKING): query_v2::CommittedDepositCreditPage adds a required
 # scope (JournalScope), and next_cursor becomes an opaque JournalContinuation
 # instead of a DepositCreditPosition. Pages encoded by 17.0.0 do not decode.

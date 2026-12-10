@@ -3153,6 +3153,12 @@ impl fmt::Display for BridgePayoutConfigError {
 }
 
 impl WithdrawalPolicy {
+    /// The effective minimum net withdrawal: the configured minimum,
+    /// floored at the fee. The request gate refuses a smaller `amount`.
+    pub fn effective_min_withdrawal_micro_usdc(self) -> u64 {
+        self.min_withdrawal_micro_usdc.max(self.fee_micro_usdc)
+    }
+
     /// The policy, provided the minimum is not below the fee: the request
     /// gate would floor it there anyway, so a lower stored value would
     /// misstate it.

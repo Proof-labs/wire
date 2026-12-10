@@ -98,6 +98,46 @@ fn user_market_leverage_is_a_map_of_maps() {
     assert_eq!(entry.first(), Some(&fixmap(4)), "entry is a map");
 }
 
+/// The withdrawal policy view is a map of three keys, and each amount is a
+/// bare integer under its key: another repository reads them by name.
+#[test]
+fn withdrawal_policy_view_is_a_map_of_bare_amounts() {
+    #[derive(Deserialize)]
+    struct Untyped {
+        min_withdrawal_micro_usdc: serde_json::Value,
+        fee_micro_usdc: serde_json::Value,
+        is_default: serde_json::Value,
+    }
+    for view in [
+        WithdrawalPolicy {
+            min_withdrawal_micro_usdc: MicroUsdc::new(1_000_000),
+            fee_micro_usdc: MicroUsdc::new(1_000_000),
+            is_default: true,
+        },
+        WithdrawalPolicy {
+            min_withdrawal_micro_usdc: MicroUsdc::new(3_000_000),
+            fee_micro_usdc: MicroUsdc::new(2_000_000),
+            is_default: false,
+        },
+    ] {
+        let bytes = encode(&view).expect("policy view encodes");
+        assert_eq!(bytes.first(), Some(&fixmap(3)), "view is a map");
+        let untyped: Untyped = decode(&bytes).expect("policy view decodes");
+        assert_eq!(
+            untyped.min_withdrawal_micro_usdc,
+            serde_json::json!(view.min_withdrawal_micro_usdc.to_micro()),
+            "the minimum is a bare integer"
+        );
+        assert_eq!(
+            untyped.fee_micro_usdc,
+            serde_json::json!(view.fee_micro_usdc.to_micro()),
+            "the fee is a bare integer"
+        );
+        assert_eq!(untyped.is_default, serde_json::json!(view.is_default));
+        round_trip(&view);
+    }
+}
+
 fn round_trip<T>(view: &T)
 where
     T: Serialize + DeserializeOwned + PartialEq + core::fmt::Debug,

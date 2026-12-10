@@ -555,6 +555,27 @@ pub struct DepositReceiptLimit {
     pub window_secs: u32,
 }
 
+/// The withdrawal policy a `WithdrawRequest` meets: the net amount the
+/// request gate refuses below, and the fee charged on top of the net amount.
+/// The engine and the bridge program each enforce a minimum on that net
+/// amount. While the engine's is the lower one, a request between the two
+/// passes the engine and is debited, and the bridge program refuses to queue
+/// it, so a consumer flags `min_withdrawal_micro_usdc` below the bridge
+/// program's `min_withdrawal_micro_usdc`; a higher engine minimum is safe.
+/// The view is an input to that cross-repository consistency check, not an
+/// authorization.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WithdrawalPolicy {
+    /// The effective minimum: the stored minimum, floored at the fee. A
+    /// request naming less is refused with `WithdrawalBelowMinimum`, before
+    /// any debit.
+    pub min_withdrawal_micro_usdc: MicroUsdc,
+    /// The flat fee debited on top of the net amount.
+    pub fee_micro_usdc: MicroUsdc,
+    /// No policy is stored and both values are the engine's default.
+    pub is_default: bool,
+}
+
 /// One bridge operator in the operator receipt registry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OperatorMember {
