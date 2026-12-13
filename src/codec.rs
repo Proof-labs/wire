@@ -197,7 +197,7 @@ define_actions! {
     // settles at the roster's threshold — no combined proof, no
     // troll-to-troll channel.
     VoteWithdrawalPaid => 48, // 0x30 — one member's vote to settle a withdrawal as Paid
-    // Bridge custody: a bridge operator records the Squads vault payout it
+    // Bridge custody: a bridge operator records the Squads payout it
     // proposed for the withdrawal, signed by its registry key, stored as the
     // withdrawal's payout record for peer verification.
     RecordWithdrawalPayout => 49, // 0x31 — record the Squads payout proposal on a Pending withdrawal

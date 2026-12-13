@@ -534,8 +534,9 @@ pub enum BridgeStatus {
     WithdrawalBacklog,
 }
 
-/// The governed Squads payout vault and its rent collector: what every member
-/// checks the on-chain multisig against before proposing or approving.
+/// The governed Squads payout configuration address, from which the Squads
+/// payout vault is derived, and its rent collector: what every member checks
+/// the on-chain Squads configuration against before proposing or approving.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BridgePayoutConfig {
     pub payout_multisig: SolanaAddress,

@@ -888,9 +888,11 @@ pub enum AdminAction {
     /// state, so the pause binds every watcher, not just those that saw the
     /// proposal.
     PauseBridge,
-    /// Writes (or replaces) the bridge payout configuration: the Squads
-    /// vault withdrawals pay from and the wallet that collects its rent.
-    /// Payout reports refuse while it is unset or names a different vault.
+    /// Writes (or replaces) the bridge payout configuration: the address of
+    /// the Squads payout configuration, from which the Squads payout vault
+    /// withdrawals pay from is derived, and the wallet that collects its
+    /// rent. Payout reports refuse while it is unset or names a different
+    /// Squads payout configuration.
     SetBridgePayoutConfig(BridgePayoutConfig),
     /// Writes the caps on what member votes may credit through `VoteDeposit`.
     SetDepositReceiptLimit(SetDepositReceiptLimit),
@@ -1037,19 +1039,22 @@ pub struct SetWithdrawalLimit {
     pub window_secs: u32,
 }
 
-/// Payload of [`AdminAction::SetBridgePayoutConfig`]: the Squads vault
-/// withdrawals pay from and the wallet that collects its rent. Absent
-/// configuration means no payout report can be recorded (the vault check
-/// fails closed), while claims and votes are unaffected.
+/// Payload of [`AdminAction::SetBridgePayoutConfig`]: the address of the
+/// Squads payout configuration, from which the Squads payout vault
+/// withdrawals pay from is derived, and the wallet that collects its rent.
+/// Absent configuration means no payout report can be recorded (the
+/// configuration check fails closed), while claims and votes are unaffected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BridgePayoutConfig {
-    /// The Squads v4 vault withdrawals pay from — the multisig the operator
-    /// receipt registry members jointly control. Every watcher verifies the
-    /// on-chain multisig against this address before it proposes or approves.
+    /// The address of the Squads v4 payout configuration, the signer group
+    /// the operator receipt registry members jointly control. The Squads
+    /// payout vault withdrawals pay from is derived from this address; it is
+    /// not the vault itself. Every watcher verifies the on-chain Squads
+    /// configuration at this address before it proposes or approves.
     pub payout_multisig: SolanaPubkey,
-    /// The vault's rent-refund collector (an ordinary ops wallet). Named in
-    /// engine config so the multisig's shape is fully checkable on chain;
-    /// must differ from `payout_multisig`.
+    /// The rent-refund collector of the Squads payout configuration (an
+    /// ordinary ops wallet). Named in engine config so the configuration's
+    /// shape is fully checkable on chain; must differ from `payout_multisig`.
     pub ops_wallet: SolanaPubkey,
 }
 
@@ -1328,7 +1333,8 @@ pub enum AdminActionType {
     /// Tags 0x16-0x18 are reserved for the partial-liquidation settings, so
     /// the next free tags begin at 0x20.
     PauseBridge = 32,
-    /// Writes the bridge payout configuration (Squads vault + ops wallet).
+    /// Writes the bridge payout configuration (Squads payout configuration
+    /// address + ops wallet).
     SetBridgePayoutConfig = 33,
     /// Writes the vote-credited deposit limits.
     SetDepositReceiptLimit = 34,
@@ -2604,11 +2610,13 @@ impl DepositLocator {
 // ---------------------------------------------------------------------------
 //
 // Distinct operator registry members vote `VoteWithdrawalPaid` (0x30) and
-// `VoteDeposit` (0x32); the payout moves from a governed Squads vault the
-// members control, and the engine aggregates the signatures in consensus.
+// `VoteDeposit` (0x32); the payout moves from the Squads payout vault of a
+// governed Squads payout configuration the members control, and the engine
+// aggregates the signatures in consensus.
 
-/// One bridge operator's record of the Squads vault payout it proposed for
-/// one `Pending` withdrawal, naming it by (vault, transaction index).
+/// One bridge operator's record of the Squads payout it proposed for one
+/// `Pending` withdrawal, naming it by (Squads payout configuration address,
+/// transaction index).
 /// Trolls verify the payout's SPL memo carries this withdrawal id before
 /// approving. `signature` is a 64-byte ed25519 signature over
 /// [`Self::record_message`] by a key of the registry named by
@@ -2617,9 +2625,12 @@ impl DepositLocator {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RecordWithdrawalPayout {
     pub withdrawal_id: WithdrawalId,
-    /// The Squads vault the payout pays from. Must equal the governed
+    /// The address of the Squads payout configuration the payout belongs
+    /// to, not the vault: the Squads payout vault the payout pays from is
+    /// derived from it. Must equal the governed
     /// [`BridgePayoutConfig::payout_multisig`], so a record can never pin
-    /// payout evidence to a vault the quorum has not configured.
+    /// payout evidence to a Squads configuration the quorum has not
+    /// configured.
     pub vault: SolanaPubkey,
     /// The Squads vault-transaction index of the recorded payout proposal,
     /// stored byte-exact as recorded.
@@ -2768,7 +2779,8 @@ fn payout_message(
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VoteWithdrawalPaid {
     pub withdrawal_id: WithdrawalId,
-    /// The Squads vault of the recorded payout this vote attests.
+    /// The Squads payout configuration address of the recorded payout this
+    /// vote attests, as in [`RecordWithdrawalPayout::vault`].
     pub vault: SolanaPubkey,
     /// The recorded payout's Squads vault-transaction index.
     pub squads_transaction_index: u32,
@@ -3022,9 +3034,11 @@ pub enum PayoutRecordRefusal {
     DeploymentMismatch,
     /// The record names another chain than the executing one.
     ChainMismatch,
-    /// No `SetBridgePayoutConfig` has executed, so no vault is governed.
+    /// No `SetBridgePayoutConfig` has executed, so no Squads payout
+    /// configuration is governed.
     VaultNotConfigured,
-    /// The record's vault is not the governed payout multisig.
+    /// The record's `vault` field is not the governed Squads payout
+    /// configuration address.
     VaultNotPayoutMultisig,
     /// A queue withdrawal cannot have a legacy payout recorded.
     QueueWithdrawal,
@@ -3193,9 +3207,9 @@ impl SetDepositReceiptLimit {
 
 impl BridgePayoutConfig {
     /// The configuration, provided both addresses are non-zero and
-    /// distinct: the vault is what payout records are checked against, so a
-    /// zero or shared address would disable the check or make the ops
-    /// wallet the payout path.
+    /// distinct: the Squads payout configuration address is what payout
+    /// records are checked against, so a zero or shared address would
+    /// disable the check or make the ops wallet the payout path.
     pub fn validate(self) -> Result<Self, BridgePayoutConfigError> {
         let zero = SolanaPubkey::new([0u8; 32]);
         if self.payout_multisig == zero {
@@ -3680,7 +3694,7 @@ pub struct WithdrawalReceiptSidecar {
 pub struct WithdrawalPayoutRecord {
     /// The registry key that signed the record.
     pub recorder: OperatorKey,
-    /// The Squads vault the payout pays from, as in
+    /// The Squads payout configuration address, as in
     /// [`RecordWithdrawalPayout::vault`].
     pub vault: SolanaPubkey,
     /// The recorded Squads vault-transaction index.
@@ -4292,7 +4306,7 @@ pub enum Event {
         amount: u64,
         solana_destination: [u8; 32],
     },
-    /// A bridge operator recorded the Squads vault payout it created for
+    /// A bridge operator recorded the Squads payout it created for
     /// this withdrawal — before peers approve it. Peer members rebuild the
     /// exact transfer from the engine's withdrawal record and approve the
     /// recorded proposal; the engine itself treats the record as a claim to
@@ -4301,7 +4315,7 @@ pub enum Event {
         withdrawal_id: WithdrawalId,
         /// The registry key that signed the record.
         recorder: OperatorKey,
-        /// The Squads vault the payout pays from, as in
+        /// The Squads payout configuration address, as in
         /// [`RecordWithdrawalPayout::vault`].
         vault: SolanaPubkey,
         /// The recorded Squads vault-transaction index.
@@ -4832,7 +4846,9 @@ pub enum Event {
     /// `BridgeUnpauseAuthorized` clears it.
     BridgePauseAuthorized { proposal_id: u64 },
     /// The admin quorum wrote (or replaced) the bridge payout configuration.
-    /// Payout reports refuse while it is unset or names a different vault.
+    /// `payout_multisig` is the Squads payout configuration address; the
+    /// Squads payout vault is derived from it. Payout reports refuse while
+    /// it is unset or names a different Squads payout configuration.
     BridgePayoutConfigSet {
         payout_multisig: SolanaPubkey,
         ops_wallet: SolanaPubkey,
@@ -5415,8 +5431,8 @@ pub enum ExecError {
     /// The signer is not a bridge operator: a payout record's signature
     /// verifies against no key of the roster it names.
     BridgeUnauthorizedOperator,
-    /// A payout record failed its binding checks: the vault is not the
-    /// governed payout multisig, the deployment or chain is not this
+    /// A payout record failed its binding checks: its `vault` field is not
+    /// the governed Squads payout configuration address, the deployment or chain is not this
     /// bridge's, or the epoch is after the current one or no longer
     /// retained. Names the field that failed.
     BridgePayoutReportInvalid(PayoutRecordRefusal),
