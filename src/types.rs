@@ -2833,6 +2833,7 @@ pub use deposit_vote::{
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VoteWithdrawalPayoutDead {
     pub withdrawal_id: WithdrawalId,
+    /// The Squads payout configuration address, as in [`RecordWithdrawalPayout::vault`].
     pub vault: SolanaPubkey,
     pub squads_transaction_index: u32,
     /// The bridge deployment, as the registry's; signed, so a vote cannot replay on another deployment.
@@ -3286,6 +3287,7 @@ pub struct WithdrawalMemberVote {
     pub voter: OperatorKey,
     pub registry_epoch: RegistryEpoch,
     pub verdict: PayoutVerdict,
+    /// The Squads payout configuration address, as in [`RecordWithdrawalPayout::vault`].
     pub vault: SolanaPubkey,
     pub squads_transaction_index: u32,
     pub signature: OperatorSignature,
@@ -5156,6 +5158,7 @@ pub enum Event {
     /// The threshold of dead votes cleared the withdrawal's payout slot.
     WithdrawalPayoutCleared {
         withdrawal_id: WithdrawalId,
+        /// The Squads payout configuration address, as in [`RecordWithdrawalPayout::vault`].
         vault: SolanaPubkey,
         squads_transaction_index: u32,
     },
@@ -6436,7 +6439,7 @@ impl ExecError {
                 "The signer is not a bridge operator: no key of the named operator registry signed the payout record."
             }
             ExecError::BridgePayoutReportInvalid(_) => {
-                "A payout record failed its binding checks: the vault is unset or not the governed payout multisig, the deployment or chain is not this bridge's, or the epoch is after the current one or no longer retained."
+                "A payout record failed its binding checks: the governed Squads payout configuration is unset or its address differs from the record's vault field, the deployment or chain is not this bridge's, or the epoch is after the current one or no longer retained."
             }
             ExecError::DepositReceiptLimitExceeded { .. } => {
                 "The vote-credited deposit would pass the SetDepositReceiptLimit per-deposit maximum or rolling-window cap; the agreed deposit is parked or queued instead, and the queue credits it once the window has room."

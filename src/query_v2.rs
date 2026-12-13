@@ -368,6 +368,7 @@ pub struct WithdrawalPaidVote {
     pub registry_epoch: RegistryEpoch,
     /// What the member attests about the recorded payout.
     pub verdict: PayoutVerdict,
+    /// The Squads payout configuration address of the payout this vote names.
     pub vault: SolanaAddress,
     pub squads_transaction_index: u32,
     /// The signing time the signature covers.
@@ -397,6 +398,7 @@ pub struct DepositVote {
 pub struct WithdrawalPayoutReport {
     /// The registry key that signed the record.
     pub recorder: OperatorKey,
+    /// The Squads payout configuration address of the recorded payout.
     pub vault: SolanaAddress,
     pub squads_transaction_index: u32,
     pub registry_epoch: RegistryEpoch,
@@ -420,6 +422,7 @@ pub struct PendingWithdrawal {
 /// A Squads payout a Dead threshold cleared from a withdrawal's slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClearedPayout {
+    /// The Squads payout configuration address of the cleared payout.
     pub vault: SolanaAddress,
     pub squads_transaction_index: u32,
 }
