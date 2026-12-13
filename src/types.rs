@@ -889,9 +889,9 @@ pub enum AdminAction {
     /// proposal.
     PauseBridge,
     /// Writes (or replaces) the bridge payout configuration: the address of
-    /// the Squads payout configuration, from which the Squads payout vault
-    /// withdrawals pay from is derived, and the wallet that collects its
-    /// rent. Payout reports refuse while it is unset or names a different
+    /// the Squads payout configuration and the wallet that collects its rent.
+    /// Withdrawals pay from the Squads payout vault derived from that
+    /// address. Payout reports refuse while it is unset or names a different
     /// Squads payout configuration.
     SetBridgePayoutConfig(BridgePayoutConfig),
     /// Writes the caps on what member votes may credit through `VoteDeposit`.
@@ -1040,8 +1040,8 @@ pub struct SetWithdrawalLimit {
 }
 
 /// Payload of [`AdminAction::SetBridgePayoutConfig`]: the address of the
-/// Squads payout configuration, from which the Squads payout vault
-/// withdrawals pay from is derived, and the wallet that collects its rent.
+/// Squads payout configuration and the wallet that collects its rent.
+/// Withdrawals pay from the Squads payout vault derived from that address.
 /// Absent configuration means no payout report can be recorded (the
 /// configuration check fails closed), while claims and votes are unaffected.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -3146,11 +3146,11 @@ impl fmt::Display for DepositReceiptLimitError {
 /// Why a [`BridgePayoutConfig`] payload is refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BridgePayoutConfigError {
-    /// The payout multisig is the all-zero address.
+    /// The Squads payout configuration address is the all-zero address.
     ZeroPayoutMultisig,
     /// The ops wallet is the all-zero address.
     ZeroOpsWallet,
-    /// The ops wallet is the payout multisig.
+    /// The ops wallet is the Squads payout configuration address.
     OpsWalletIsPayoutMultisig,
 }
 
