@@ -1,6 +1,7 @@
 use ed25519_dalek::{Signature, VerifyingKey};
 use sha3::{Digest, Keccak256};
 
+use crate::keys::KeyAddress;
 use crate::types::{ExecError, InsurancePoolId, OwnerAddress};
 
 /// Domain separator for v3 signing messages. Bumped from v2 when the
@@ -116,6 +117,35 @@ pub fn signing_message(chain_id: &[u8; 32], action_type: u8, seq: u64, payload: 
     msg.extend_from_slice(chain_id);
     msg.push(action_type);
     msg.extend_from_slice(&seq.to_be_bytes());
+    msg.extend_from_slice(payload);
+    msg
+}
+
+/// Domain separator for transactions in a version 3 envelope, signed by a
+/// registered key.
+const REGISTERED_DOMAIN_PREFIX: &[u8] = b"ProofExchange-v4";
+
+/// The bytes a registered key signs for a version 3 envelope:
+/// `"ProofExchange-v4"(16) || chain_id(32) || version(1) || action_type(1)
+/// || seq_be(8) || address(20) || payload`.
+pub fn registered_signing_message(
+    chain_id: &[u8; 32],
+    action_type: u8,
+    seq: u64,
+    address: &KeyAddress,
+    payload: &[u8],
+) -> Vec<u8> {
+    let cap = REGISTERED_DOMAIN_PREFIX
+        .len()
+        .saturating_add(62)
+        .saturating_add(payload.len());
+    let mut msg = Vec::with_capacity(cap);
+    msg.extend_from_slice(REGISTERED_DOMAIN_PREFIX);
+    msg.extend_from_slice(chain_id);
+    msg.push(crate::codec::REGISTERED_ENVELOPE_VERSION);
+    msg.push(action_type);
+    msg.extend_from_slice(&seq.to_be_bytes());
+    msg.extend_from_slice(&address.to_bytes());
     msg.extend_from_slice(payload);
     msg
 }

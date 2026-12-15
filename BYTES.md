@@ -1,9 +1,10 @@
 # Byte Allocation Ledger
 
-`BYTES.md` is the allocation ledger for the two numeric namespaces this crate
+`BYTES.md` is the allocation ledger for the numeric namespaces this crate
 owns: the **outer action bytes** (byte 2 of the transaction envelope, assigned
-by `define_actions!` in [`src/codec.rs`](src/codec.rs)) and the **inner
-`AdminAction` tags** (`AdminActionType` in [`src/types.rs`](src/types.rs)).
+by `define_actions!` in [`src/codec.rs`](src/codec.rs)), the **inner
+`AdminAction` tags** (`AdminActionType` in [`src/types.rs`](src/types.rs)) and
+the **address type bytes** (`Scheme` in [`src/keys.rs`](src/keys.rs)).
 
 The rule: **any change that takes a new byte adds its row here in the same
 commit.** `codec.rs`'s ledger tests fail if an assigned byte or inner tag is
@@ -219,6 +220,19 @@ governance digest; never repurpose after use on a persistent chain.
 | 0x01 | `PauseMarket`      | live; halts one market, `SetMarketStatus` lifts it |
 | 0x02 | `HaltTrading`      | retired, never admitted |
 | 0x03 | `SetReduceOnly`    | retired, never admitted |
+
+## Address type bytes
+
+The first byte of a key address, `scheme byte || keccak256(scheme byte ||
+public key)[..19]`. A version 3 envelope reads the signature scheme off it, and
+the scheme sets the key and signature lengths. A byte that is not listed here
+is refused. `0x00` is never assigned.
+
+| Byte | Name      | Key bytes | Signature bytes | Status   |
+|------|-----------|-----------|-----------------|----------|
+| 0x01 | `Ed25519` | 32        | 64              | assigned |
+| 0x02 | `MlDsa65` | 1952      | 3309            | assigned |
+| 0x80 | vault     | none      | none            | reserved |
 
 ## Reservation tracker
 

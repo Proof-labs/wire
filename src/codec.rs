@@ -1,3 +1,4 @@
+use crate::keys::{KeyAddress, KeyError, KeySignature};
 use crate::types::*;
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize, Serializer};
 
@@ -447,13 +448,6 @@ impl<'de> Deserialize<'de> for WireBlob {
     }
 }
 
-#[cfg(test)]
-impl WireBlob {
-    fn from_test_payload(bytes: Vec<u8>) -> Self {
-        WireBlob(bytes)
-    }
-}
-
 impl std::ops::Deref for WireBlob {
     type Target = Vec<u8>;
 
@@ -462,8 +456,11 @@ impl std::ops::Deref for WireBlob {
     }
 }
 
-/// Envelope version emitted by this build.
+/// Envelope version of a transaction carrying its Ed25519 key.
 pub const ENVELOPE_VERSION: u8 = 2;
+
+/// Envelope version of a transaction signed by a registered key.
+pub const REGISTERED_ENVELOPE_VERSION: u8 = 3;
 
 /// Wire envelope versions this build accepts on decode. Single source of
 /// truth — mirrored by `supportedEnvelopeVersions` in the Go CheckTx parser
@@ -471,7 +468,7 @@ pub const ENVELOPE_VERSION: u8 = 2;
 /// Add a new version here when introducing one; drop an old one when it
 /// is no longer permitted. Decoders MUST consult this slice instead of
 /// hardcoding numeric comparisons.
-pub const SUPPORTED_ENVELOPE_VERSIONS: &[u8] = &[ENVELOPE_VERSION];
+pub const SUPPORTED_ENVELOPE_VERSIONS: &[u8] = &[ENVELOPE_VERSION, REGISTERED_ENVELOPE_VERSION];
 
 /// Largest canonical unsigned `LiquidateAccounts` transaction admitted by
 /// schema-v9 proposal policy. The payload maximum is 11,012 bytes for 256
@@ -481,42 +478,207 @@ pub const SUPPORTED_ENVELOPE_VERSIONS: &[u8] = &[ENVELOPE_VERSION];
 /// signature).
 pub const MAX_LIQUIDATE_ACCOUNTS_TX_BYTES: usize = 11_127;
 
-/// Wire envelope: `[version=2, action_type, seq, payload_bytes, pubkey, signature]`.
+/// A wire envelope with its payload still uninterpreted. Both versions are a
+/// six-element MessagePack array, version first, byte fields as `bin`:
 ///
-/// Byte fields use [`WireBlob`] which enforces msgpack `bin` encoding at the
-/// type level (not just an annotation). The Go CheckTx parser and the SDK
-/// both expect this shape.
+/// - 2: `[2, action_type, seq, payload, pubkey(32), signature(64)]`, an
+///   Ed25519 key carried in the envelope.
+/// - 3: `[3, action_type, seq, address(20), payload, signature]`, signed by
+///   the key registered under `address`. The address's first byte is the
+///   scheme, which sets the signature length.
 ///
-/// The `version` byte stays `2` and the signing-prefix string stays
-/// `"ProofExchange-v2"` because every existing signature was produced under
-/// that prefix. The legacy unsigned (v1) envelope was removed pre-launch.
-#[derive(Serialize, Deserialize)]
-pub struct WireTxEnvelope {
-    version: u8,
+/// The Go CheckTx parser and the SDK expect the same shapes.
+pub enum WireTxEnvelope {
+    InlineEd25519(InlineEnvelope),
+    Registered(RegisteredEnvelope),
+}
+
+/// The fields of a version 2 envelope.
+pub struct InlineEnvelope {
     action_type: u8,
     seq: u64,
     payload: WireBlob,
-    #[serde(with = "serde_bytes")]
     pubkey: [u8; 32],
-    #[serde(with = "serde_bytes")]
     signature: [u8; 64],
 }
 
+/// The fields of a version 3 envelope.
+pub struct RegisteredEnvelope {
+    action_type: u8,
+    seq: u64,
+    payload: WireBlob,
+    signed: RegisteredSignature,
+}
+
 impl WireTxEnvelope {
+    pub fn version(&self) -> u8 {
+        match self {
+            Self::InlineEd25519(_) => ENVELOPE_VERSION,
+            Self::Registered(_) => REGISTERED_ENVELOPE_VERSION,
+        }
+    }
+
     /// The wire discriminant this envelope carries. Available after envelope
     /// decode, before the payload has been interpreted — the seam consensus
     /// gates that must be indistinguishable from a pre-upgrade binary's
     /// unknown-action failure hook into.
     pub fn action_type(&self) -> u8 {
-        self.action_type
+        match self {
+            Self::InlineEd25519(env) => env.action_type,
+            Self::Registered(env) => env.action_type,
+        }
     }
+
+    pub fn seq(&self) -> u64 {
+        match self {
+            Self::InlineEd25519(env) => env.seq,
+            Self::Registered(env) => env.seq,
+        }
+    }
+
+    fn encode(&self) -> Result<Vec<u8>, ExecError> {
+        rmp_serde::to_vec(self).map_err(|e| ExecError::InternalError(e.to_string()))
+    }
+}
+
+impl Serialize for WireTxEnvelope {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeTuple;
+        let mut fields = s.serialize_tuple(6)?;
+        fields.serialize_element(&self.version())?;
+        fields.serialize_element(&self.action_type())?;
+        fields.serialize_element(&self.seq())?;
+        match self {
+            Self::InlineEd25519(env) => {
+                fields.serialize_element(&env.payload)?;
+                fields.serialize_element(serde_bytes::Bytes::new(&env.pubkey))?;
+                fields.serialize_element(serde_bytes::Bytes::new(&env.signature))?;
+            }
+            Self::Registered(env) => {
+                fields.serialize_element(&env.signed.address)?;
+                fields.serialize_element(&env.payload)?;
+                fields
+                    .serialize_element(serde_bytes::Bytes::new(env.signed.signature.as_bytes()))?;
+            }
+        }
+        fields.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for WireTxEnvelope {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        d.deserialize_tuple(6, EnvelopeVisitor)
+    }
+}
+
+struct EnvelopeVisitor;
+
+const ENVELOPE_EXPECTING: &str = "a six-element wire envelope";
+
+fn next_field<'de, T: Deserialize<'de>, A: serde::de::SeqAccess<'de>>(
+    fields: &mut A,
+    index: usize,
+) -> Result<T, A::Error> {
+    fields
+        .next_element()?
+        .ok_or_else(|| serde::de::Error::invalid_length(index, &ENVELOPE_EXPECTING))
+}
+
+impl<'de> serde::de::Visitor<'de> for EnvelopeVisitor {
+    type Value = WireTxEnvelope;
+
+    fn expecting(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(ENVELOPE_EXPECTING)
+    }
+
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(
+        self,
+        mut fields: A,
+    ) -> Result<Self::Value, A::Error> {
+        use serde::de::Error;
+        let version: u8 = next_field(&mut fields, 0)?;
+        let action_type: u8 = next_field(&mut fields, 1)?;
+        let seq: u64 = next_field(&mut fields, 2)?;
+        match version {
+            ENVELOPE_VERSION => {
+                let payload: WireBlob = next_field(&mut fields, 3)?;
+                let pubkey: serde_bytes::ByteArray<32> = next_field(&mut fields, 4)?;
+                let signature: serde_bytes::ByteArray<64> = next_field(&mut fields, 5)?;
+                Ok(WireTxEnvelope::InlineEd25519(InlineEnvelope {
+                    action_type,
+                    seq,
+                    payload,
+                    pubkey: pubkey.into_array(),
+                    signature: signature.into_array(),
+                }))
+            }
+            REGISTERED_ENVELOPE_VERSION => {
+                let address: KeyAddress = next_field(&mut fields, 3)?;
+                let payload: WireBlob = next_field(&mut fields, 4)?;
+                let signature: serde_bytes::ByteBuf = next_field(&mut fields, 5)?;
+                let signature = KeySignature::new(address.scheme(), signature.into_vec())
+                    .map_err(A::Error::custom)?;
+                let signed =
+                    RegisteredSignature::new(address, signature).map_err(A::Error::custom)?;
+                Ok(WireTxEnvelope::Registered(RegisteredEnvelope {
+                    action_type,
+                    seq,
+                    payload,
+                    signed,
+                }))
+            }
+            other => Err(A::Error::custom(format_args!(
+                "unsupported envelope version: {other} (supported: {SUPPORTED_ENVELOPE_VERSIONS:?})"
+            ))),
+        }
+    }
+}
+
+/// A signature by a registered key and the address it is registered under.
+/// Both always have the same scheme.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RegisteredSignature {
+    address: KeyAddress,
+    signature: KeySignature,
+}
+
+impl RegisteredSignature {
+    pub fn new(address: KeyAddress, signature: KeySignature) -> Result<Self, KeyError> {
+        if address.scheme() != signature.scheme() {
+            return Err(KeyError::SchemeMismatch {
+                address: address.scheme(),
+                signature: signature.scheme(),
+            });
+        }
+        Ok(Self { address, signature })
+    }
+
+    pub const fn address(&self) -> &KeyAddress {
+        &self.address
+    }
+
+    pub const fn signature(&self) -> &KeySignature {
+        &self.signature
+    }
+}
+
+/// Who signed a transaction, as the envelope says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TxSigner {
+    /// Version 2: the Ed25519 key travels in the envelope. Its account is
+    /// [`crate::crypto::pubkey_to_owner`] of the key.
+    InlineEd25519 {
+        pubkey: [u8; 32],
+        signature: [u8; 64],
+    },
+    /// Version 3: the key is registered on chain. Its account is the address.
+    Registered(RegisteredSignature),
 }
 
 /// Authentication data extracted from the wire envelope.
 #[derive(Clone, Debug)]
 pub struct TxAuth {
-    pub pubkey: [u8; 32],
-    pub signature: [u8; 64],
+    pub signer: TxSigner,
     pub action_type: u8,
     pub payload: Vec<u8>,
 }
@@ -529,8 +691,8 @@ pub struct DecodedTx {
     pub auth: TxAuth,
 }
 
-/// Decode raw tx bytes as a signed wire envelope:
-/// fixarray(6) `[version=2, action_type, seq, payload, pubkey, signature]`.
+/// Decode raw tx bytes as a signed wire envelope of any supported version
+/// ([`WireTxEnvelope`]).
 pub fn decode_tx(bytes: &[u8]) -> Result<DecodedTx, ExecError> {
     decode_tx_from_envelope(decode_envelope(bytes)?)
 }
@@ -545,34 +707,96 @@ pub fn decode_envelope(bytes: &[u8]) -> Result<WireTxEnvelope, ExecError> {
         return Err(ExecError::DecodeError("empty tx".to_string()));
     }
 
-    let envelope: WireTxEnvelope =
-        rmp_serde::from_slice(bytes).map_err(|e| ExecError::DecodeError(e.to_string()))?;
-
-    if !SUPPORTED_ENVELOPE_VERSIONS.contains(&envelope.version) {
-        return Err(ExecError::DecodeError(format!(
-            "unsupported envelope version: {} (supported: {:?})",
-            envelope.version, SUPPORTED_ENVELOPE_VERSIONS
-        )));
-    }
-
-    Ok(envelope)
+    rmp_serde::from_slice(bytes).map_err(|e| ExecError::DecodeError(e.to_string()))
 }
 
 /// Stage 2 of [`decode_tx`]: interpret the payload under the envelope's
 /// action_type.
 pub fn decode_tx_from_envelope(envelope: WireTxEnvelope) -> Result<DecodedTx, ExecError> {
-    let action = decode_action(envelope.action_type, &envelope.payload)?;
+    let (action_type, seq, payload, signer) = match envelope {
+        WireTxEnvelope::InlineEd25519(env) => (
+            env.action_type,
+            env.seq,
+            env.payload,
+            TxSigner::InlineEd25519 {
+                pubkey: env.pubkey,
+                signature: env.signature,
+            },
+        ),
+        WireTxEnvelope::Registered(env) => (
+            env.action_type,
+            env.seq,
+            env.payload,
+            TxSigner::Registered(env.signed),
+        ),
+    };
+    let action = decode_action(action_type, &payload)?;
 
     Ok(DecodedTx {
         action,
-        seq: envelope.seq,
+        seq,
         auth: TxAuth {
-            pubkey: envelope.pubkey,
-            signature: envelope.signature,
-            action_type: envelope.action_type,
-            payload: envelope.payload.0,
+            signer,
+            action_type,
+            payload: payload.0,
         },
     })
+}
+
+/// Encode a transaction under the envelope its signer needs. The inverse of
+/// [`decode_tx`].
+pub fn encode_tx(action: &Action, seq: u64, signer: &TxSigner) -> Result<Vec<u8>, ExecError> {
+    let EncodedAction {
+        action_type,
+        payload,
+    } = action.encode_action()?;
+    envelope_for(action_type, seq, payload, signer).encode()
+}
+
+fn envelope_for(action_type: u8, seq: u64, payload: WireBlob, signer: &TxSigner) -> WireTxEnvelope {
+    match signer {
+        TxSigner::InlineEd25519 { pubkey, signature } => {
+            WireTxEnvelope::InlineEd25519(InlineEnvelope {
+                action_type,
+                seq,
+                payload,
+                pubkey: *pubkey,
+                signature: *signature,
+            })
+        }
+        TxSigner::Registered(signed) => WireTxEnvelope::Registered(RegisteredEnvelope {
+            action_type,
+            seq,
+            payload,
+            signed: signed.clone(),
+        }),
+    }
+}
+
+/// Encode an action signed by a registered key into a version 3 envelope.
+pub fn encode_registered_tx(
+    action: &Action,
+    seq: u64,
+    signed: &RegisteredSignature,
+) -> Result<Vec<u8>, ExecError> {
+    encode_tx(action, seq, &TxSigner::Registered(signed.clone()))
+}
+
+/// Encode a version 3 envelope from a raw `action_type` and serialized
+/// `payload`, for bindings and vector generators.
+pub fn encode_registered_tx_raw(
+    action_type: u8,
+    payload: &[u8],
+    seq: u64,
+    signed: &RegisteredSignature,
+) -> Result<Vec<u8>, ExecError> {
+    envelope_for(
+        action_type,
+        seq,
+        WireBlob(payload.to_vec()),
+        &TxSigner::Registered(signed.clone()),
+    )
+    .encode()
 }
 
 /// Encode an action with a pre-computed pubkey + signature into a wire envelope.
@@ -588,15 +812,11 @@ pub fn encode_signed_tx(
         action_type,
         payload,
     } = action.encode_action()?;
-    let envelope = WireTxEnvelope {
-        version: ENVELOPE_VERSION,
-        action_type,
-        seq,
-        payload,
+    let signer = TxSigner::InlineEd25519 {
         pubkey: *pubkey,
         signature: *signature,
     };
-    rmp_serde::to_vec(&envelope).map_err(|e| ExecError::InternalError(e.to_string()))
+    envelope_for(action_type, seq, payload, &signer).encode()
 }
 
 /// Encode the proposer-injected internal `LiquidateAccounts` action in its
@@ -693,15 +913,8 @@ pub fn sign_and_encode_with_chain(
     let pubkey = signing_key.verifying_key().to_bytes();
     let signature = sig.to_bytes();
 
-    let envelope = WireTxEnvelope {
-        version: ENVELOPE_VERSION,
-        action_type,
-        seq,
-        payload,
-        pubkey,
-        signature,
-    };
-    rmp_serde::to_vec(&envelope).map_err(|e| ExecError::InternalError(e.to_string()))
+    let signer = TxSigner::InlineEd25519 { pubkey, signature };
+    envelope_for(action_type, seq, payload, &signer).encode()
 }
 
 /// Sign and encode from a raw `action_type` + already-serialized `payload`,
@@ -721,15 +934,8 @@ pub fn sign_and_encode_payload(
     let pubkey = signing_key.verifying_key().to_bytes();
     let signature = sig.to_bytes();
 
-    let envelope = WireTxEnvelope {
-        version: ENVELOPE_VERSION,
-        action_type,
-        seq,
-        payload: WireBlob(payload.to_vec()),
-        pubkey,
-        signature,
-    };
-    rmp_serde::to_vec(&envelope).map_err(|e| ExecError::InternalError(e.to_string()))
+    let signer = TxSigner::InlineEd25519 { pubkey, signature };
+    envelope_for(action_type, seq, WireBlob(payload.to_vec()), &signer).encode()
 }
 
 /// Decoded wire envelope components (raw, no `Action` enum) — for bindings and
@@ -740,8 +946,7 @@ pub struct DecodedTxRaw {
     pub action_type: u8,
     pub seq: u64,
     pub payload: Vec<u8>,
-    pub pubkey: [u8; 32],
-    pub signature: [u8; 64],
+    pub signer: TxSigner,
 }
 
 /// Encode a signed tx from raw parts (action_type, payload, pubkey, signature)
@@ -753,15 +958,11 @@ pub fn encode_signed_tx_raw(
     pubkey: &[u8; 32],
     signature: &[u8; 64],
 ) -> Result<Vec<u8>, ExecError> {
-    let envelope = WireTxEnvelope {
-        version: ENVELOPE_VERSION,
-        action_type,
-        seq,
-        payload: WireBlob(payload.to_vec()),
+    let signer = TxSigner::InlineEd25519 {
         pubkey: *pubkey,
         signature: *signature,
     };
-    rmp_serde::to_vec(&envelope).map_err(|e| ExecError::InternalError(e.to_string()))
+    envelope_for(action_type, seq, WireBlob(payload.to_vec()), &signer).encode()
 }
 
 /// Decode a wire tx into its raw envelope components without decoding the
@@ -772,19 +973,30 @@ pub fn decode_tx_raw(bytes: &[u8]) -> Result<DecodedTxRaw, ExecError> {
     }
     let envelope: WireTxEnvelope =
         rmp_serde::from_slice(bytes).map_err(|e| ExecError::DecodeError(e.to_string()))?;
-    if !SUPPORTED_ENVELOPE_VERSIONS.contains(&envelope.version) {
-        return Err(ExecError::DecodeError(format!(
-            "unsupported envelope version: {} (supported: {:?})",
-            envelope.version, SUPPORTED_ENVELOPE_VERSIONS
-        )));
-    }
+    let version = envelope.version();
+    let (action_type, seq, payload, signer) = match envelope {
+        WireTxEnvelope::InlineEd25519(env) => (
+            env.action_type,
+            env.seq,
+            env.payload.0,
+            TxSigner::InlineEd25519 {
+                pubkey: env.pubkey,
+                signature: env.signature,
+            },
+        ),
+        WireTxEnvelope::Registered(env) => (
+            env.action_type,
+            env.seq,
+            env.payload.0,
+            TxSigner::Registered(env.signed),
+        ),
+    };
     Ok(DecodedTxRaw {
-        version: envelope.version,
-        action_type: envelope.action_type,
-        seq: envelope.seq,
-        payload: envelope.payload.0,
-        pubkey: envelope.pubkey,
-        signature: envelope.signature,
+        version,
+        action_type,
+        seq,
+        payload,
+        signer,
     })
 }
 
@@ -792,7 +1004,7 @@ pub fn decode_tx_raw(bytes: &[u8]) -> Result<DecodedTxRaw, ExecError> {
 pub fn peek_action_type(bytes: &[u8]) -> Option<u8> {
     rmp_serde::from_slice::<WireTxEnvelope>(bytes)
         .ok()
-        .map(|env| env.action_type)
+        .map(|env| env.action_type())
 }
 
 /// Read only the version and action tag from the admitted six-field fixarray
@@ -872,13 +1084,7 @@ fn canonical_transaction(bytes: &[u8]) -> Option<DecodedTx> {
         Action::ExecuteTriggers(cmd) => {
             encode_execute_triggers_tx(cmd.triggers.clone(), BlockHeight::new(decoded.seq)?).ok()?
         }
-        _ => encode_signed_tx(
-            &decoded.action,
-            decoded.seq,
-            &decoded.auth.pubkey,
-            &decoded.auth.signature,
-        )
-        .ok()?,
+        _ => encode_tx(&decoded.action, decoded.seq, &decoded.auth.signer).ok()?,
     };
     (canonical == bytes).then_some(decoded)
 }
@@ -1010,13 +1216,35 @@ pub fn canonical_tier2_action_type(bytes: &[u8]) -> Option<ActionType> {
 /// The payload bytes are read but not interpreted.
 pub fn peek_seq(bytes: &[u8]) -> Option<u64> {
     let envelope: WireTxEnvelope = rmp_serde::from_slice(bytes).ok()?;
-    Some(envelope.seq)
+    Some(envelope.seq())
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
+
+    /// The Ed25519 key and signature of a version 2 envelope.
+    trait InlineAuth {
+        fn pubkey(&self) -> &[u8; 32];
+        fn signature(&self) -> &[u8; 64];
+    }
+
+    impl InlineAuth for TxAuth {
+        fn pubkey(&self) -> &[u8; 32] {
+            match &self.signer {
+                TxSigner::InlineEd25519 { pubkey, .. } => pubkey,
+                TxSigner::Registered(_) => panic!("expected a v2 envelope"),
+            }
+        }
+
+        fn signature(&self) -> &[u8; 64] {
+            match &self.signer {
+                TxSigner::InlineEd25519 { signature, .. } => signature,
+                TxSigner::Registered(_) => panic!("expected a v2 envelope"),
+            }
+        }
+    }
     use crate::bridge::{
         DeploymentId, DepositTokenAccount, MicroUsdc, OperatorSignature, RegistryEpoch,
         SolanaPubkey, TxSignature, WithdrawalId,
@@ -1268,41 +1496,179 @@ mod tests {
 
     #[test]
     fn test_reject_unsupported_envelope_versions() {
-        // Strict mode: only versions listed in SUPPORTED_ENVELOPE_VERSIONS
-        // decode. v1 (legacy unsigned) and any future-but-not-yet-shipped
-        // v3 must both bounce out of decode_tx.
-        for bad_version in [0u8, 1, 3, 255] {
-            let bad_envelope = WireTxEnvelope {
-                version: bad_version,
-                action_type: PlaceOrders::ACTION_TYPE,
-                seq: 0,
-                payload: WireBlob::from_test_payload(
-                    rmp_serde::to_vec(&PlaceOrder {
-                        market: 1,
-                        owner: [0x00; 20],
-                        side: Side::Buy,
-                        price: 1,
-                        quantity: 1,
-                        client_order_id: None,
-                        post_only: false,
-                        reduce_only: false,
-                        time_in_force: TimeInForce::Gtc,
-                        stop_loss: None,
-                        take_profit: None,
-                    })
-                    .unwrap(),
-                ),
-                pubkey: [0u8; 32],
-                signature: [0u8; 64],
-            };
-            let encoded = rmp_serde::to_vec(&bad_envelope).unwrap();
-            let result = decode_tx(&encoded);
+        // Only versions in SUPPORTED_ENVELOPE_VERSIONS decode; v1 was the
+        // legacy unsigned envelope.
+        let valid = encode_signed_tx(&cancel_action(), 0, &[0u8; 32], &[0u8; 64]).unwrap();
+        assert_eq!(valid[1], ENVELOPE_VERSION, "version is the first fixint");
+        for bad_version in [0u8, 1, 4, 0x7f] {
+            let mut encoded = valid.clone();
+            encoded[1] = bad_version;
+            let err = decode_tx(&encoded).expect_err("unsupported version must not decode");
             assert!(
-                result.is_err(),
-                "version {} should be rejected",
-                bad_version
+                err.to_string().contains("unsupported envelope version"),
+                "version {bad_version}: {err}"
             );
         }
+    }
+
+    fn cancel_action() -> Action {
+        Action::RevokeAgent(RevokeAgent {
+            owner: [0x11; 20],
+            agent_pubkey: [0x22; 32],
+        })
+    }
+
+    fn registered(scheme: crate::keys::Scheme, fill: u8) -> RegisteredSignature {
+        let key = crate::keys::PublicKey::new(scheme, vec![fill; scheme.public_key_len()])
+            .expect("key length matches its scheme");
+        let signature = KeySignature::new(scheme, vec![fill; scheme.signature_len()])
+            .expect("signature length matches its scheme");
+        RegisteredSignature::new(key.address(), signature).expect("same scheme")
+    }
+
+    #[test]
+    fn registered_envelope_round_trips_with_the_signature_last() {
+        use crate::keys::Scheme;
+        for scheme in [Scheme::Ed25519, Scheme::MlDsa65] {
+            let signed = registered(scheme, 0x5a);
+            let encoded = encode_registered_tx(&cancel_action(), 42, &signed).unwrap();
+
+            assert_eq!(encoded[..2], [0x96, REGISTERED_ENVELOPE_VERSION]);
+            assert!(
+                encoded.ends_with(signed.signature().as_bytes()),
+                "the signature is the last field"
+            );
+            let decoded = decode_tx(&encoded).unwrap();
+            assert_eq!(decoded.seq, 42);
+            assert_eq!(
+                format!("{:?}", decoded.action),
+                format!("{:?}", cancel_action())
+            );
+            match &decoded.auth.signer {
+                TxSigner::Registered(got) => assert_eq!(got, &signed),
+                other => panic!("v3 must decode to a registered signer, got {other:?}"),
+            }
+            assert_eq!(
+                canonical_action_type(&encoded),
+                Some(ActionType::RevokeAgent),
+                "a canonical v3 envelope classifies like v2"
+            );
+            assert_eq!(peek_seq(&encoded), Some(42));
+            assert_eq!(
+                peek_fixarray_action_type(&encoded),
+                Some(ActionType::RevokeAgent as u8)
+            );
+        }
+    }
+
+    /// The v3 envelope adds a fixed overhead to the payload and signature.
+    #[test]
+    fn registered_envelope_overhead_is_fixed() {
+        use crate::keys::Scheme;
+        let payload = cancel_action().encode_action().unwrap().payload;
+        for scheme in [Scheme::Ed25519, Scheme::MlDsa65] {
+            let encoded =
+                encode_registered_tx(&cancel_action(), 1u64 << 40, &registered(scheme, 1)).unwrap();
+            let sig_header = if scheme.signature_len() > 255 { 3 } else { 2 };
+            let payload_header = if payload.len() > 255 { 3 } else { 2 };
+            // fixarray, version, action, uint64 seq, bin8 address
+            let fixed = 1 + 1 + 1 + 9 + 22;
+            assert_eq!(
+                encoded.len(),
+                fixed + payload_header + payload.len() + sig_header + scheme.signature_len(),
+                "{scheme:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn registered_envelope_refusals() {
+        use crate::keys::Scheme;
+        let signed = registered(Scheme::Ed25519, 3);
+        // seq 9 is a one-byte fixint, so the address header follows at 4.
+        let encoded = encode_registered_tx(&cancel_action(), 9, &signed).unwrap();
+        let address_at = 4;
+        assert_eq!(
+            encoded[address_at..address_at + 2],
+            [0xc4, 20],
+            "address field header"
+        );
+
+        let mut unknown_scheme = encoded.clone();
+        unknown_scheme[address_at + 2] = 0x00;
+        let err = decode_tx(&unknown_scheme).expect_err("unknown scheme byte");
+        assert!(
+            err.to_string().contains("unknown signature scheme 0x00"),
+            "{err}"
+        );
+
+        // An Ed25519 address with an ML-DSA-65-sized signature.
+        let mut wrong_len = encoded[..encoded.len() - 66].to_vec();
+        wrong_len.extend_from_slice(&[0xc5, 0x0c, 0xed]);
+        wrong_len.extend_from_slice(&[0u8; 3309]);
+        let err = decode_tx(&wrong_len).expect_err("signature length set by the scheme");
+        assert!(
+            err.to_string()
+                .contains("Ed25519 signature is 64 bytes, got 3309"),
+            "{err}"
+        );
+
+        let mut extra = encoded.clone();
+        extra[0] = 0x97;
+        extra.push(0xc0);
+        assert!(decode_tx(&extra).is_err(), "a seventh field is refused");
+    }
+
+    /// A real Ed25519 signature over [`crate::crypto::registered_signing_message`],
+    /// so other codecs can check both the layout and the signed bytes. To
+    /// regenerate after an intended change, write `hex::encode(&encoded)` to
+    /// `vectors/registered_envelope_ed25519.hex`.
+    #[test]
+    fn registered_envelope_frozen_vector() {
+        use crate::keys::{PublicKey, Scheme};
+        use ed25519_dalek::Signer;
+        const FROZEN: &str = include_str!("../vectors/registered_envelope_ed25519.hex");
+
+        let key = test_key();
+        let public = PublicKey::new(Scheme::Ed25519, key.verifying_key().to_bytes().to_vec())
+            .expect("Ed25519 key length");
+        let address = public.address();
+        let action = cancel_action();
+        let seq = 1_780_000_000_000;
+        let payload = action.encode_action().unwrap().payload;
+        let msg = crate::crypto::registered_signing_message(
+            &crate::crypto::UNBOUND_CHAIN_ID,
+            RevokeAgent::ACTION_TYPE,
+            seq,
+            &address,
+            &payload,
+        );
+        let signature = KeySignature::new(Scheme::Ed25519, key.sign(&msg).to_bytes().to_vec())
+            .expect("Ed25519 signature length");
+        let signed = RegisteredSignature::new(address, signature).expect("same scheme");
+        let encoded = encode_registered_tx(&action, seq, &signed).unwrap();
+
+        assert_eq!(
+            hex::encode(&encoded),
+            FROZEN.trim(),
+            "frozen v3 envelope drifted"
+        );
+        let decoded = decode_tx(&hex::decode(FROZEN.trim()).unwrap()).unwrap();
+        assert_eq!(decoded.auth.signer, TxSigner::Registered(signed));
+    }
+
+    #[test]
+    fn registered_signature_requires_one_scheme() {
+        use crate::keys::Scheme;
+        let ed = registered(Scheme::Ed25519, 1);
+        let ml = registered(Scheme::MlDsa65, 1);
+        assert_eq!(
+            RegisteredSignature::new(*ed.address(), ml.signature().clone()),
+            Err(KeyError::SchemeMismatch {
+                address: Scheme::Ed25519,
+                signature: Scheme::MlDsa65
+            })
+        );
     }
 
     // -----------------------------------------------------------------------
@@ -2716,13 +3082,8 @@ mod tests {
             assert_eq!(decoded.auth.action_type, expected_type);
             assert_eq!(decoded.seq, 42);
             assert_eq!(
-                encode_signed_tx(
-                    &decoded.action,
-                    decoded.seq,
-                    &decoded.auth.pubkey,
-                    &decoded.auth.signature
-                )
-                .expect("decoded trigger action must re-encode"),
+                super::encode_tx(&decoded.action, decoded.seq, &decoded.auth.signer)
+                    .expect("decoded trigger action must re-encode"),
                 encoded,
                 "trigger wire encoding must be a fixed point"
             );
@@ -4110,8 +4471,8 @@ mod tests {
         // Signature should verify against the signing message
         let result = crate::crypto::verify_signature(
             &crate::crypto::UNBOUND_CHAIN_ID,
-            &auth.pubkey,
-            &auth.signature,
+            auth.pubkey(),
+            auth.signature(),
             auth.action_type,
             decoded.seq,
             &auth.payload,
@@ -4139,7 +4500,7 @@ mod tests {
         let result = crate::crypto::verify_signature(
             &crate::crypto::UNBOUND_CHAIN_ID,
             &wrong_pubkey,
-            &auth.signature,
+            auth.signature(),
             auth.action_type,
             decoded.seq,
             &auth.payload,
@@ -4286,14 +4647,14 @@ mod tests {
 
             assert_eq!(decoded.seq, i as u64, "seq mismatch at i={i}");
             let auth = &decoded.auth;
-            assert_eq!(auth.pubkey, key.verifying_key().to_bytes());
+            assert_eq!(*auth.pubkey(), key.verifying_key().to_bytes());
 
             // Verify signature through crypto module
             assert!(
                 crate::crypto::verify_signature(
                     &crate::crypto::UNBOUND_CHAIN_ID,
-                    &auth.pubkey,
-                    &auth.signature,
+                    auth.pubkey(),
+                    auth.signature(),
                     auth.action_type,
                     decoded.seq,
                     &auth.payload,
@@ -4424,8 +4785,8 @@ mod tests {
                 assert!(
                     crate::crypto::verify_signature(
                         &crate::crypto::UNBOUND_CHAIN_ID,
-                        &auth.pubkey,
-                        &auth.signature,
+                        auth.pubkey(),
+                        auth.signature(),
                         auth.action_type,
                         decoded.seq,
                         &auth.payload,
@@ -4464,8 +4825,8 @@ mod tests {
                         // signature should almost always fail anyway.
                         let _ = crate::crypto::verify_signature(
                             &crate::crypto::UNBOUND_CHAIN_ID,
-                            &auth.pubkey,
-                            &auth.signature,
+                            auth.pubkey(),
+                            auth.signature(),
                             auth.action_type,
                             decoded.seq,
                             &auth.payload,
