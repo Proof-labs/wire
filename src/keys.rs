@@ -39,6 +39,19 @@ impl Scheme {
     }
 }
 
+/// Encodes as its byte.
+impl Serialize for Scheme {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_u8(self.byte())
+    }
+}
+
+impl<'de> Deserialize<'de> for Scheme {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Self::try_from(u8::deserialize(d)?).map_err(serde::de::Error::custom)
+    }
+}
+
 impl TryFrom<u8> for Scheme {
     type Error = KeyError;
 

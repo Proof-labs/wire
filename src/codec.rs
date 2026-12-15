@@ -2848,25 +2848,30 @@ mod tests {
     }
 
     /// Frozen wire vector for the tag-0x26 `SetValidators` inner action: one
-    /// ML-DSA-65 address. The header bytes are built from the layout: a
-    /// one-entry map keyed by the variant name, then the struct as a
-    /// one-element array holding a one-element list of addresses, each
-    /// encoded as every `OwnerAddress` is.
+    /// ML-DSA-65 address at power 100. The header bytes are built from the
+    /// layout: a one-entry map keyed by the variant name, then the struct as
+    /// a one-element array holding a one-element list of validators, each an
+    /// `[address, power]` array with the address encoded as every
+    /// `OwnerAddress` is.
     #[test]
     fn set_validators_wire_vector_frozen() {
-        use crate::types::SetValidators;
+        use crate::types::{SetValidators, ValidatorPower, VotingPower};
         let mut address = [0xab; 20];
         address[0] = 0x02;
         let action = AdminAction::SetValidators(SetValidators {
-            validators: vec![OwnerAddress::new(address)],
+            validators: vec![ValidatorPower {
+                address: OwnerAddress::new(address),
+                power: VotingPower::new(100),
+            }],
         });
         assert_eq!(AdminActionType::SetValidators as u8, 0x26);
         let canonical = canonical_admin_action_bytes(&action).unwrap();
         let name = "SetValidators";
         let mut expected = vec![0x81, 0xa0 | u8::try_from(name.len()).unwrap()];
         expected.extend_from_slice(name.as_bytes());
-        expected.extend_from_slice(&[0x91, 0x91]);
+        expected.extend_from_slice(&[0x91, 0x91, 0x92]);
         expected.extend(rmp_serde::to_vec(&OwnerAddress::new(address)).unwrap());
+        expected.push(100);
         assert_eq!(
             canonical, expected,
             "frozen SetValidators wire vector drifted"

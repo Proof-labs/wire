@@ -909,7 +909,7 @@ pub enum AdminAction {
     /// minimum net withdrawal every later `WithdrawRequest` uses.
     SetWithdrawalPolicy(WithdrawalPolicy),
     /// Replaces the whole validator set with the keys registered under
-    /// these addresses, at equal power.
+    /// these addresses, each at the power it names.
     SetValidators(SetValidators),
 }
 
@@ -917,7 +917,39 @@ pub enum AdminAction {
 /// set, by registered key address. Every address needs a registered key.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SetValidators {
-    pub validators: Vec<OwnerAddress>,
+    pub validators: Vec<ValidatorPower>,
+}
+
+/// One validator of a [`SetValidators`]: the address its key is registered
+/// under and the power it votes with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ValidatorPower {
+    pub address: OwnerAddress,
+    pub power: VotingPower,
+}
+
+impl core::fmt::Display for ValidatorPower {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}:{}", self.address, self.power.get())
+    }
+}
+
+/// A validator's CometBFT voting power. Zero in a validator update removes
+/// the validator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct VotingPower(u64);
+
+impl VotingPower {
+    pub const ZERO: Self = Self(0);
+
+    pub const fn new(power: u64) -> Self {
+        Self(power)
+    }
+
+    pub const fn get(self) -> u64 {
+        self.0
+    }
 }
 
 /// Why a `SetValidators` was refused.
@@ -929,6 +961,10 @@ pub enum ValidatorSetRefusal {
     TooMany { count: usize, max: usize },
     /// The set names this address more than once.
     Duplicate { address: OwnerAddress },
+    /// This address is given power 0; leave it out of the set instead.
+    ZeroPower { address: OwnerAddress },
+    /// The powers add up to more than CometBFT accepts.
+    TotalPowerTooHigh { max: u64 },
     /// No key is registered under this address.
     UnregisteredKey { address: OwnerAddress },
     /// The chain has no recorded validator set to replace.
@@ -945,6 +981,10 @@ impl core::fmt::Display for ValidatorSetRefusal {
                 write!(f, "the set names {count} validators, at most {max} allowed")
             }
             Self::Duplicate { address } => write!(f, "{address} is listed twice"),
+            Self::ZeroPower { address } => write!(f, "{address} is given power 0"),
+            Self::TotalPowerTooHigh { max } => {
+                write!(f, "the powers add up to more than {max}")
+            }
             Self::UnregisteredKey { address } => write!(f, "no key is registered under {address}"),
             Self::NoRecordedSet => write!(f, "the chain has no recorded validator set"),
             Self::ChangePending => write!(f, "an earlier change is still pending"),
@@ -2283,7 +2323,8 @@ pub struct LiquidateAccounts {
 /// height as `seq`, so the same batch in two blocks has two hashes. Never
 /// zero: chain heights start at one, and `seq = 0` is the unstamped form
 /// earlier protocol releases executed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct BlockHeight(std::num::NonZeroU64);
 
 impl BlockHeight {
@@ -5289,9 +5330,9 @@ pub enum Event {
     /// A public key was registered under its address and can sign version 3
     /// envelopes. `owner` is the address; its first byte is the scheme.
     KeyRegistered { owner: OwnerAddress },
-    /// A `SetValidators` executed: these keys become the validator set two
-    /// blocks after the next one.
-    ValidatorsSet { validators: Vec<OwnerAddress> },
+    /// A `SetValidators` executed: these keys, at these powers, become the
+    /// validator set two blocks after the next one.
+    ValidatorsSet { validators: Vec<ValidatorPower> },
 }
 
 impl Event {
@@ -6570,7 +6611,7 @@ impl ExecError {
                 "The version 3 envelope names an address with no registered key. Send RegisterKey first; the key can sign from the next block."
             }
             ExecError::ValidatorSetRefused(_) => {
-                "A SetValidators the engine cannot apply: an empty or duplicated set, more than 100 addresses, an address with no registered key, a chain with no recorded validator set, or a change still pending. The refusal names which."
+                "A SetValidators the engine cannot apply: an empty or duplicated set, more than 100 addresses, a power of 0, powers adding up to more than CometBFT accepts, an address with no registered key, a chain with no recorded validator set, or a change still pending. The refusal names which."
             }
             ExecError::UpgradeMaintenanceWindow { .. } => {
                 "The node refused this submission during the maintenance window. Retry after the chain reaches the upgrade height."
