@@ -908,6 +908,43 @@ pub enum AdminAction {
     /// Writes (or replaces) the withdrawal policy: the flat fee and the
     /// minimum net withdrawal every later `WithdrawRequest` uses.
     SetWithdrawalPolicy(WithdrawalPolicy),
+    /// Replaces the whole validator set with the keys registered under
+    /// these addresses, at equal power.
+    SetValidators(SetValidators),
+}
+
+/// Payload of [`AdminAction::SetValidators`]: the complete new validator
+/// set, by registered key address. Every address needs a registered key.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetValidators {
+    pub validators: Vec<OwnerAddress>,
+}
+
+/// Why a `SetValidators` was refused.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ValidatorSetRefusal {
+    /// The set names no validator.
+    Empty,
+    /// The set names this address more than once.
+    Duplicate { address: OwnerAddress },
+    /// No key is registered under this address.
+    UnregisteredKey { address: OwnerAddress },
+    /// The chain has no recorded validator set to replace.
+    NoRecordedSet,
+    /// An earlier change has not been handed to consensus yet.
+    ChangePending,
+}
+
+impl core::fmt::Display for ValidatorSetRefusal {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Empty => write!(f, "the set is empty"),
+            Self::Duplicate { address } => write!(f, "{address} is listed twice"),
+            Self::UnregisteredKey { address } => write!(f, "no key is registered under {address}"),
+            Self::NoRecordedSet => write!(f, "the chain has no recorded validator set"),
+            Self::ChangePending => write!(f, "an earlier change is still pending"),
+        }
+    }
 }
 
 /// The canonical MessagePack encoding of one [`crate::codec::Action`].
@@ -1344,6 +1381,8 @@ pub enum AdminActionType {
     SetAccountFeeOverride = 36,
     /// Writes the withdrawal fee and minimum.
     SetWithdrawalPolicy = 37,
+    /// Replaces the validator set.
+    SetValidators = 38,
 }
 
 impl AdminAction {
@@ -1379,6 +1418,7 @@ impl AdminAction {
             Self::UpdateMarketFees(_) => AdminActionType::UpdateMarketFees,
             Self::SetAccountFeeOverride(_) => AdminActionType::SetAccountFeeOverride,
             Self::SetWithdrawalPolicy(_) => AdminActionType::SetWithdrawalPolicy,
+            Self::SetValidators(_) => AdminActionType::SetValidators,
         }
     }
 
@@ -1418,7 +1458,8 @@ impl AdminAction {
             | Self::SetDepositReceiptLimit(_)
             | Self::UpdateMarketFees(_)
             | Self::SetAccountFeeOverride(_)
-            | Self::SetWithdrawalPolicy(_) => false,
+            | Self::SetWithdrawalPolicy(_)
+            | Self::SetValidators(_) => false,
         }
     }
 }
@@ -5243,6 +5284,9 @@ pub enum Event {
     /// A public key was registered under its address and can sign version 3
     /// envelopes. `owner` is the address; its first byte is the scheme.
     KeyRegistered { owner: OwnerAddress },
+    /// A `SetValidators` executed: these keys become the validator set two
+    /// blocks after the next one.
+    ValidatorsSet { validators: Vec<OwnerAddress> },
 }
 
 impl Event {
@@ -5908,6 +5952,8 @@ pub enum ExecError {
     KeyNotRegistered {
         owner: OwnerAddress,
     },
+    /// A `SetValidators` the engine cannot apply; the refusal names why.
+    ValidatorSetRefused(ValidatorSetRefusal),
     /// The upgrade height reported on a maintenance-window refusal.
     UpgradeMaintenanceWindow {
         upgrade_height: u64,
@@ -6088,6 +6134,7 @@ impl ExecError {
             // and Withdraw; never reassigned.
             ExecError::EventSettlesByQuorum { .. } => 159,
             ExecError::KeyNotRegistered { .. } => 160,
+            ExecError::ValidatorSetRefused(_) => 161,
             ExecError::InternalError(_) => 255,
         }
     }
@@ -6516,6 +6563,9 @@ impl ExecError {
             }
             ExecError::KeyNotRegistered { .. } => {
                 "The version 3 envelope names an address with no registered key. Send RegisterKey first; the key can sign from the next block."
+            }
+            ExecError::ValidatorSetRefused(_) => {
+                "A SetValidators the engine cannot apply: an empty or duplicated set, an address with no registered key, a chain with no recorded validator set, or a change still pending. The refusal names which."
             }
             ExecError::UpgradeMaintenanceWindow { .. } => {
                 "The node refused this submission during the maintenance window. Retry after the chain reaches the upgrade height."
@@ -7053,6 +7103,9 @@ impl fmt::Display for ExecError {
             ExecError::KeyNotRegistered { owner } => {
                 write!(f, "no key is registered under 0x")?;
                 owner.as_bytes().iter().try_for_each(|b| write!(f, "{b:02x}"))
+            }
+            ExecError::ValidatorSetRefused(refusal) => {
+                write!(f, "validator set refused: {refusal}")
             }
             ExecError::UpgradeMaintenanceWindow { upgrade_height } => write!(
                 f,

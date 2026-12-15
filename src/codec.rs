@@ -2847,6 +2847,38 @@ mod tests {
         }
     }
 
+    /// Frozen wire vector for the tag-0x26 `SetValidators` inner action: one
+    /// ML-DSA-65 address. The header bytes are built from the layout: a
+    /// one-entry map keyed by the variant name, then the struct as a
+    /// one-element array holding a one-element list of addresses, each
+    /// encoded as every `OwnerAddress` is.
+    #[test]
+    fn set_validators_wire_vector_frozen() {
+        use crate::types::SetValidators;
+        let mut address = [0xab; 20];
+        address[0] = 0x02;
+        let action = AdminAction::SetValidators(SetValidators {
+            validators: vec![OwnerAddress::new(address)],
+        });
+        assert_eq!(AdminActionType::SetValidators as u8, 0x26);
+        let canonical = canonical_admin_action_bytes(&action).unwrap();
+        let name = "SetValidators";
+        let mut expected = vec![0x81, 0xa0 | u8::try_from(name.len()).unwrap()];
+        expected.extend_from_slice(name.as_bytes());
+        expected.extend_from_slice(&[0x91, 0x91]);
+        expected.extend(rmp_serde::to_vec(&OwnerAddress::new(address)).unwrap());
+        assert_eq!(
+            canonical, expected,
+            "frozen SetValidators wire vector drifted"
+        );
+        let (decoded, re_encoded) = canonicalize_admin_action(&canonical).unwrap();
+        assert_eq!(
+            re_encoded, canonical,
+            "canonical encoding must be a fixed point"
+        );
+        assert_eq!(decoded.action_tag(), AdminActionType::SetValidators as u8);
+    }
+
     /// Frozen wire vector for the tag-0x25 `SetWithdrawalPolicy` inner
     /// action: a $1 fee and a $2 minimum. The proposal content hash commits
     /// these bytes. To regenerate after an intended layout change, print
@@ -3136,7 +3168,7 @@ mod tests {
         // Exhaustive by construction: a new variant breaks this match until
         // it is added here, and this test then demands its BYTES.md row in
         // the same commit — the ledger's contract.
-        const ALL_INNER_TAGS: [AdminActionType; 30] = [
+        const ALL_INNER_TAGS: [AdminActionType; 31] = [
             AdminActionType::CreateMarket,
             AdminActionType::UpdateAdminSignerRegistry,
             AdminActionType::Batch,
@@ -3167,6 +3199,7 @@ mod tests {
             AdminActionType::UpdateMarketFees,
             AdminActionType::SetAccountFeeOverride,
             AdminActionType::SetWithdrawalPolicy,
+            AdminActionType::SetValidators,
         ];
         for tag_type in ALL_INNER_TAGS {
             match tag_type {
@@ -3199,7 +3232,8 @@ mod tests {
                 | AdminActionType::SetDepositReceiptLimit
                 | AdminActionType::UpdateMarketFees
                 | AdminActionType::SetAccountFeeOverride
-                | AdminActionType::SetWithdrawalPolicy => {}
+                | AdminActionType::SetWithdrawalPolicy
+                | AdminActionType::SetValidators => {}
                 // Retired: a discriminant with no arm, never listed as assigned.
                 #[allow(deprecated)]
                 AdminActionType::CreateImpactMarket

@@ -80,6 +80,9 @@ pub fn derive_abci_event(input: TokenStream) -> TokenStream {
                         // Both fixed-size and variable-length byte sequences
                         // hex-encode for ABCI attribute output.
                         quote! { w.write_attr_hex(#key, #fname); }
+                    } else if is_vec(ty) {
+                        // Any other list: each element's Display, comma-separated.
+                        quote! { w.write_attr_list(#key, #fname); }
                     } else if is_u64(ty) {
                         quote! { w.write_attr_u64(#key, *#fname); }
                     } else if is_u32(ty) {
@@ -272,6 +275,12 @@ fn is_i64(ty: &Type) -> bool {
 fn is_vec_u8(ty: &Type) -> bool {
     let s = quote!(#ty).to_string();
     s == "Vec < u8 >" || s == "Vec<u8>"
+}
+
+/// `Vec<T>` other than `Vec<u8>`, checked after [`is_vec_u8`].
+fn is_vec(ty: &Type) -> bool {
+    let s = quote!(#ty).to_string().replace(' ', "");
+    s.starts_with("Vec<")
 }
 
 fn matches_ident(ty: &Type, name: &str) -> bool {

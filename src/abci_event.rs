@@ -128,6 +128,23 @@ impl AbciEventWriter {
         self.buf[start..start + 2].copy_from_slice(&val_len.to_le_bytes());
     }
 
+    /// A list attribute: each value's `Display`, comma-separated.
+    pub fn write_attr_list<T: core::fmt::Display>(&mut self, key: &str, values: &[T]) {
+        self.write_str(key);
+        let start = self.buf.len();
+        self.buf.extend_from_slice(&[0, 0]);
+        let before = self.buf.len();
+        use std::io::Write;
+        for (i, value) in values.iter().enumerate() {
+            if i > 0 {
+                self.buf.push(b',');
+            }
+            write!(&mut self.buf, "{value}").unwrap();
+        }
+        let val_len = (self.buf.len() - before) as u16;
+        self.buf[start..start + 2].copy_from_slice(&val_len.to_le_bytes());
+    }
+
     fn write_str(&mut self, s: &str) {
         self.buf.extend_from_slice(&(s.len() as u16).to_le_bytes());
         self.buf.extend_from_slice(s.as_bytes());
