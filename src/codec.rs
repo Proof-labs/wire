@@ -539,6 +539,34 @@ impl WireTxEnvelope {
     fn encode(&self) -> Result<Vec<u8>, ExecError> {
         rmp_serde::to_vec(self).map_err(|e| ExecError::InternalError(e.to_string()))
     }
+
+    fn into_parts(self) -> EnvelopeParts {
+        match self {
+            Self::InlineEd25519(env) => EnvelopeParts {
+                action_type: env.action_type,
+                seq: env.seq,
+                payload: env.payload,
+                signer: TxSigner::InlineEd25519 {
+                    pubkey: env.pubkey,
+                    signature: env.signature,
+                },
+            },
+            Self::Registered(env) => EnvelopeParts {
+                action_type: env.action_type,
+                seq: env.seq,
+                payload: env.payload,
+                signer: TxSigner::Registered(env.signed),
+            },
+        }
+    }
+}
+
+/// An envelope's fields, whichever version carried them.
+struct EnvelopeParts {
+    action_type: u8,
+    seq: u64,
+    payload: WireBlob,
+    signer: TxSigner,
 }
 
 impl Serialize for WireTxEnvelope {
@@ -716,23 +744,12 @@ pub fn decode_envelope(bytes: &[u8]) -> Result<WireTxEnvelope, ExecError> {
 /// Stage 2 of [`decode_tx`]: interpret the payload under the envelope's
 /// action_type.
 pub fn decode_tx_from_envelope(envelope: WireTxEnvelope) -> Result<DecodedTx, ExecError> {
-    let (action_type, seq, payload, signer) = match envelope {
-        WireTxEnvelope::InlineEd25519(env) => (
-            env.action_type,
-            env.seq,
-            env.payload,
-            TxSigner::InlineEd25519 {
-                pubkey: env.pubkey,
-                signature: env.signature,
-            },
-        ),
-        WireTxEnvelope::Registered(env) => (
-            env.action_type,
-            env.seq,
-            env.payload,
-            TxSigner::Registered(env.signed),
-        ),
-    };
+    let EnvelopeParts {
+        action_type,
+        seq,
+        payload,
+        signer,
+    } = envelope.into_parts();
     let action = decode_action(action_type, &payload)?;
 
     Ok(DecodedTx {
@@ -971,34 +988,19 @@ pub fn encode_signed_tx_raw(
 /// Decode a wire tx into its raw envelope components without decoding the
 /// payload into a typed `Action`.
 pub fn decode_tx_raw(bytes: &[u8]) -> Result<DecodedTxRaw, ExecError> {
-    if bytes.is_empty() {
-        return Err(ExecError::DecodeError("empty tx".to_string()));
-    }
-    let envelope: WireTxEnvelope =
-        rmp_serde::from_slice(bytes).map_err(|e| ExecError::DecodeError(e.to_string()))?;
+    let envelope = decode_envelope(bytes)?;
     let version = envelope.version();
-    let (action_type, seq, payload, signer) = match envelope {
-        WireTxEnvelope::InlineEd25519(env) => (
-            env.action_type,
-            env.seq,
-            env.payload.0,
-            TxSigner::InlineEd25519 {
-                pubkey: env.pubkey,
-                signature: env.signature,
-            },
-        ),
-        WireTxEnvelope::Registered(env) => (
-            env.action_type,
-            env.seq,
-            env.payload.0,
-            TxSigner::Registered(env.signed),
-        ),
-    };
+    let EnvelopeParts {
+        action_type,
+        seq,
+        payload,
+        signer,
+    } = envelope.into_parts();
     Ok(DecodedTxRaw {
         version,
         action_type,
         seq,
-        payload,
+        payload: payload.0,
         signer,
     })
 }
