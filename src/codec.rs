@@ -1693,6 +1693,37 @@ mod tests {
         assert_eq!(decoded.auth.signer, TxSigner::Registered(signed));
     }
 
+    /// A `RegisterKey` signed by the key it registers, so other codecs can
+    /// check the bytes they build. To regenerate after an intended change,
+    /// write `hex::encode(&encoded)` to `vectors/register_key_ed25519.hex`.
+    #[test]
+    fn register_key_frozen_vector() {
+        use crate::keys::{PublicKey, Scheme};
+        use ed25519_dalek::Signer;
+        const FROZEN: &str = include_str!("../vectors/register_key_ed25519.hex");
+
+        let key = test_key();
+        let public = PublicKey::new(Scheme::Ed25519, key.verifying_key().to_bytes().to_vec())
+            .expect("Ed25519 key length");
+        let action = Action::RegisterKey(crate::types::RegisterKey {
+            key: public.clone(),
+        });
+        let encoded = sign_and_encode_registered(
+            &crate::crypto::UNBOUND_CHAIN_ID,
+            &action,
+            1_780_000_000_000,
+            &public,
+            |msg| key.sign(msg).to_bytes().to_vec(),
+        )
+        .expect("RegisterKey encodes");
+
+        assert_eq!(
+            hex::encode(&encoded),
+            FROZEN.trim(),
+            "frozen RegisterKey drifted"
+        );
+    }
+
     #[test]
     fn registered_signature_requires_one_scheme() {
         use crate::keys::Scheme;
