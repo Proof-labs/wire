@@ -282,4 +282,15 @@ mod tests {
             "unknown scheme"
         );
     }
+
+    #[test]
+    fn register_key_payload_wraps_the_key() {
+        let key = PublicKey::new(Scheme::Ed25519, vec![5; 32]).expect("Ed25519 key length");
+        let payload = rmp_serde::to_vec(&crate::types::RegisterKey { key }).expect("encodes");
+        assert_eq!(
+            payload[..5],
+            [0x91, 0x92, 0x01, 0xc4, 0x20],
+            "fixarray(1) payload, fixarray(2) key, scheme, bin8(32): docs/spec/actions.md"
+        );
+    }
 }
