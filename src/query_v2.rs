@@ -607,6 +607,17 @@ pub struct SubAccount {
     pub created_height: u64,
 }
 
+/// One validator of the set the engine last handed to consensus: the address
+/// its key is registered under, the key, and its voting power.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Validator {
+    pub address: Address,
+    pub scheme: u8,
+    #[serde(with = "serde_bytes")]
+    pub key: Vec<u8>,
+    pub power: u64,
+}
+
 /// The public key registered under a version 3 address. `scheme` is the
 /// address's first byte (`exchange-wire/BYTES.md`, "Address type bytes").
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

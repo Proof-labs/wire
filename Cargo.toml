@@ -1,5 +1,9 @@
 [package]
 name = "proof-wire"
+# Unreleased: additive read (the validator set). New query_v2::Validator,
+# the /v2/validators view of the set the engine last handed to consensus:
+# address, scheme, key and power. No existing bytes change -> MINOR.
+#
 # Unreleased: additive read (the withdrawal-policy read). New
 # query_v2::WithdrawalPolicy, the /v2/bridge/withdrawal-policy view of the
 # policy a WithdrawRequest meets: the effective minimum net amount, the fee,
