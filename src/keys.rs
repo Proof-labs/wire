@@ -1,6 +1,7 @@
 //! Signature schemes, scheme-tagged public keys and the addresses keyed by them.
 
 use core::fmt;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use sha3::{Digest, Keccak256};
 
@@ -116,6 +117,25 @@ impl PublicKey {
         bytes[0] = self.scheme.byte();
         bytes[1..].copy_from_slice(&digest[..19]);
         OwnerAddress::new(bytes)
+    }
+}
+
+/// Encoded as `[scheme byte, key bin]`.
+impl Serialize for PublicKey {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeTuple;
+        let mut fields = serializer.serialize_tuple(2)?;
+        fields.serialize_element(&self.scheme.byte())?;
+        fields.serialize_element(serde_bytes::Bytes::new(&self.bytes))?;
+        fields.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for PublicKey {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (scheme, bytes): (u8, serde_bytes::ByteBuf) = Deserialize::deserialize(deserializer)?;
+        let scheme = Scheme::try_from(scheme).map_err(serde::de::Error::custom)?;
+        Self::new(scheme, bytes.into_vec()).map_err(serde::de::Error::custom)
     }
 }
 
@@ -235,6 +255,31 @@ mod tests {
                 scheme: Scheme::Ed25519,
                 len: 3309
             })
+        );
+    }
+
+    #[test]
+    fn public_key_encodes_as_scheme_and_bin() {
+        let key = PublicKey::new(Scheme::MlDsa65, vec![4; 1952]).expect("ML-DSA-65 key length");
+        let bytes = rmp_serde::to_vec(&key).expect("key encodes");
+        assert_eq!(
+            bytes[..4],
+            [0x92, 0x02, 0xc5, 0x07],
+            "fixarray(2), scheme, bin16 header"
+        );
+        let back: PublicKey = rmp_serde::from_slice(&bytes).expect("key decodes");
+        assert_eq!(back, key);
+
+        let mut short =
+            rmp_serde::to_vec(&(0x02u8, serde_bytes::Bytes::new(&[0u8; 32]))).expect("encodes");
+        assert!(
+            rmp_serde::from_slice::<PublicKey>(&short).is_err(),
+            "length must match the scheme"
+        );
+        short[1] = 0x09;
+        assert!(
+            rmp_serde::from_slice::<PublicKey>(&short).is_err(),
+            "unknown scheme"
         );
     }
 }

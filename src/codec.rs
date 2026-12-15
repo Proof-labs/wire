@@ -209,6 +209,7 @@ define_actions! {
     CancelOrders => 54,          // 0x36 — cancel one or more orders by id
     CancelClientOrders => 55,    // 0x37 — cancel one or more orders by client id
     AmendOrders => 56,           // 0x38 — amend one or more resting orders
+    RegisterKey => 57,           // 0x39 — register a public key under its address
 }
 
 impl EncodePayload for VoteDepositV2 {
@@ -291,7 +292,9 @@ pub const fn action_block_phase(action_type: ActionType) -> BlockPhase {
         | ActionType::VoteDeposit
         | ActionType::VotePauseBridge
         | ActionType::VoteWithdrawalPayoutDead => BlockPhase::PriceCreditPrefix,
-        ActionType::ApproveAgent | ActionType::RevokeAgent => BlockPhase::AgentAuthority,
+        ActionType::ApproveAgent | ActionType::RevokeAgent | ActionType::RegisterKey => {
+            BlockPhase::AgentAuthority
+        }
         ActionType::LiquidateAccounts => BlockPhase::BoundedLiquidation,
         ActionType::CancelOrders
         | ActionType::CancelClientOrders
@@ -802,6 +805,29 @@ pub fn encode_registered_tx(
     encode_tx(action, seq, &TxSigner::Registered(signed.clone()))
 }
 
+/// Sign an action with the registered `key` and encode it as a version 3
+/// envelope. `sign` returns the scheme's signature over the bytes it is given.
+pub fn sign_and_encode_registered(
+    chain_id: &[u8; 32],
+    action: &Action,
+    seq: u64,
+    key: &crate::keys::PublicKey,
+    sign: impl FnOnce(&[u8]) -> Vec<u8>,
+) -> Result<Vec<u8>, ExecError> {
+    let EncodedAction {
+        action_type,
+        payload,
+    } = action.encode_action()?;
+    let address = key.address();
+    let msg =
+        crate::crypto::registered_signing_message(chain_id, action_type, seq, &address, &payload);
+    let signature = KeySignature::new(key.scheme(), sign(&msg))
+        .map_err(|e| ExecError::InternalError(e.to_string()))?;
+    let signed = RegisteredSignature::new(address, signature)
+        .map_err(|e| ExecError::InternalError(e.to_string()))?;
+    envelope_for(action_type, seq, payload, &TxSigner::Registered(signed)).encode()
+}
+
 /// Encode a version 3 envelope from a raw `action_type` and serialized
 /// `payload`, for bindings and vector generators.
 pub fn encode_registered_tx_raw(
@@ -1150,6 +1176,10 @@ impl<'a> CanonicalTransaction<'a> {
         self.decoded.action.is_tier2_capable()
     }
 
+    pub fn decoded(&self) -> &DecodedTx {
+        &self.decoded
+    }
+
     pub fn into_parts(self) -> (&'a [u8], DecodedTx) {
         (self.bytes, self.decoded)
     }
@@ -1195,7 +1225,8 @@ impl Action {
             | Self::PlaceOrders(_)
             | Self::CancelOrders(_)
             | Self::CancelClientOrders(_)
-            | Self::AmendOrders(_) => false,
+            | Self::AmendOrders(_)
+            | Self::RegisterKey(_) => false,
         }
     }
 }
@@ -4227,6 +4258,7 @@ mod tests {
             (ActionType::ResolveEvent, BlockPhase::Ordinary),
             (ActionType::CreateSubAccount, BlockPhase::Ordinary),
             (ActionType::SubAccountTransfer, BlockPhase::Ordinary),
+            (ActionType::RegisterKey, BlockPhase::AgentAuthority),
         ];
 
         assert_eq!(expected.len(), ActionType::ALL.len());

@@ -96,6 +96,7 @@ spelling derives from (`PlaceOrders`; JSON type `placeOrders`).
 | 0x36 | `CancelOrders`                      | shipped  |
 | 0x37 | `CancelClientOrders`                | shipped  |
 | 0x38 | `AmendOrders`                       | shipped  |
+| 0x39 | `RegisterKey`                       | registers a public key under its address; version 3 envelope signed by that key |
 | ...  | up to 0xFF                         | —        |
 
 ### List actions

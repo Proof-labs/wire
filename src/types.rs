@@ -3468,6 +3468,14 @@ pub struct RevokeAgent {
     pub agent_pubkey: [u8; 32],
 }
 
+/// Registers `key` under its address, so the key can sign version 3
+/// envelopes. Sent in a version 3 envelope signed by `key` itself, whose
+/// address must be `key`'s.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RegisterKey {
+    pub key: crate::keys::PublicKey,
+}
+
 /// Create a new sub-account under an owner. The derived address is computed
 /// via `derive_sub_account(owner, sub_account_id)`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -5232,6 +5240,9 @@ pub enum Event {
     /// model was quarantined at the upgrade: it is outside the pending set
     /// and refuses payout records.
     WithdrawalQuarantined { withdrawal_id: WithdrawalId },
+    /// A public key was registered under its address and can sign version 3
+    /// envelopes. `owner` is the address; its first byte is the scheme.
+    KeyRegistered { owner: OwnerAddress },
 }
 
 impl Event {
@@ -5892,6 +5903,11 @@ pub enum ExecError {
     EventSettlesByQuorum {
         event_id: EventId,
     },
+    /// A version 3 envelope names an address with no registered key as of
+    /// the start of the block.
+    KeyNotRegistered {
+        owner: OwnerAddress,
+    },
     /// The upgrade height reported on a maintenance-window refusal.
     UpgradeMaintenanceWindow {
         upgrade_height: u64,
@@ -6071,6 +6087,7 @@ impl ExecError {
             // 158 was DirectCustodyClosed, retired with the direct Deposit
             // and Withdraw; never reassigned.
             ExecError::EventSettlesByQuorum { .. } => 159,
+            ExecError::KeyNotRegistered { .. } => 160,
             ExecError::InternalError(_) => 255,
         }
     }
@@ -6496,6 +6513,9 @@ impl ExecError {
             }
             ExecError::EventSettlesByQuorum { .. } => {
                 "ResolveEvent for an event no MarketOracle rule decides. Settle it through the admin quorum's SettleEvent or VoidEvent."
+            }
+            ExecError::KeyNotRegistered { .. } => {
+                "The version 3 envelope names an address with no registered key. Send RegisterKey first; the key can sign from the next block."
             }
             ExecError::UpgradeMaintenanceWindow { .. } => {
                 "The node refused this submission during the maintenance window. Retry after the chain reaches the upgrade height."
@@ -7030,6 +7050,10 @@ impl fmt::Display for ExecError {
                 "event {} has no oracle rule and settles by the admin quorum",
                 event_id.0
             ),
+            ExecError::KeyNotRegistered { owner } => {
+                write!(f, "no key is registered under 0x")?;
+                owner.as_bytes().iter().try_for_each(|b| write!(f, "{b:02x}"))
+            }
             ExecError::UpgradeMaintenanceWindow { upgrade_height } => write!(
                 f,
                 "maintenance window: engine upgrade at height {upgrade_height}"
