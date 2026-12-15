@@ -1,4 +1,4 @@
-use crate::keys::{KeyAddress, KeyError, KeySignature};
+use crate::keys::{KeyError, KeySignature};
 use crate::types::*;
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize, Serializer};
 
@@ -555,7 +555,7 @@ impl Serialize for WireTxEnvelope {
                 fields.serialize_element(serde_bytes::Bytes::new(&env.signature))?;
             }
             Self::Registered(env) => {
-                fields.serialize_element(&env.signed.address)?;
+                fields.serialize_element(serde_bytes::Bytes::new(env.signed.address.as_bytes()))?;
                 fields.serialize_element(&env.payload)?;
                 fields
                     .serialize_element(serde_bytes::Bytes::new(env.signed.signature.as_bytes()))?;
@@ -613,11 +613,13 @@ impl<'de> serde::de::Visitor<'de> for EnvelopeVisitor {
                 }))
             }
             REGISTERED_ENVELOPE_VERSION => {
-                let address: KeyAddress = next_field(&mut fields, 3)?;
+                let address: serde_bytes::ByteArray<20> = next_field(&mut fields, 3)?;
+                let address = OwnerAddress::new(address.into_array());
                 let payload: WireBlob = next_field(&mut fields, 4)?;
                 let signature: serde_bytes::ByteBuf = next_field(&mut fields, 5)?;
-                let signature = KeySignature::new(address.scheme(), signature.into_vec())
-                    .map_err(A::Error::custom)?;
+                let scheme = address.scheme().map_err(A::Error::custom)?;
+                let signature =
+                    KeySignature::new(scheme, signature.into_vec()).map_err(A::Error::custom)?;
                 let signed =
                     RegisteredSignature::new(address, signature).map_err(A::Error::custom)?;
                 Ok(WireTxEnvelope::Registered(RegisteredEnvelope {
@@ -638,22 +640,23 @@ impl<'de> serde::de::Visitor<'de> for EnvelopeVisitor {
 /// Both always have the same scheme.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RegisteredSignature {
-    address: KeyAddress,
+    address: OwnerAddress,
     signature: KeySignature,
 }
 
 impl RegisteredSignature {
-    pub fn new(address: KeyAddress, signature: KeySignature) -> Result<Self, KeyError> {
-        if address.scheme() != signature.scheme() {
+    pub fn new(address: OwnerAddress, signature: KeySignature) -> Result<Self, KeyError> {
+        let scheme = address.scheme()?;
+        if scheme != signature.scheme() {
             return Err(KeyError::SchemeMismatch {
-                address: address.scheme(),
+                address: scheme,
                 signature: signature.scheme(),
             });
         }
         Ok(Self { address, signature })
     }
 
-    pub const fn address(&self) -> &KeyAddress {
+    pub const fn address(&self) -> &OwnerAddress {
         &self.address
     }
 

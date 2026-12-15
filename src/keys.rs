@@ -2,7 +2,6 @@
 
 use core::fmt;
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use sha3::{Digest, Keccak256};
 
 use crate::types::OwnerAddress;
@@ -107,8 +106,16 @@ impl PublicKey {
         &self.bytes
     }
 
-    pub fn address(&self) -> KeyAddress {
-        KeyAddress::derive(self)
+    /// The account this key owns. See [`OwnerAddress::scheme`].
+    pub fn address(&self) -> OwnerAddress {
+        let digest = Keccak256::new()
+            .chain_update([self.scheme.byte()])
+            .chain_update(&self.bytes)
+            .finalize();
+        let mut bytes = [0u8; 20];
+        bytes[0] = self.scheme.byte();
+        bytes[1..].copy_from_slice(&digest[..19]);
+        OwnerAddress::new(bytes)
     }
 }
 
@@ -139,65 +146,12 @@ impl KeySignature {
     }
 }
 
-/// The address of a public key:
-/// `scheme byte || keccak256(scheme byte || public key)[..19]`.
-/// Encoded as a 20-byte MessagePack `bin`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct KeyAddress {
-    scheme: Scheme,
-    hash: [u8; 19],
-}
-
-impl KeyAddress {
-    pub fn derive(key: &PublicKey) -> Self {
-        let mut hasher = Keccak256::new();
-        hasher.update([key.scheme.byte()]);
-        hasher.update(&key.bytes);
-        let digest = hasher.finalize();
-        let mut hash = [0u8; 19];
-        hash.copy_from_slice(&digest[..19]);
-        Self {
-            scheme: key.scheme,
-            hash,
-        }
-    }
-
-    /// Read an address, refusing a first byte that is not a known scheme.
-    pub fn from_bytes(bytes: [u8; 20]) -> Result<Self, KeyError> {
-        let [first, rest @ ..] = bytes;
-        Ok(Self {
-            scheme: Scheme::try_from(first)?,
-            hash: rest,
-        })
-    }
-
-    pub const fn scheme(&self) -> Scheme {
-        self.scheme
-    }
-
-    pub fn to_bytes(&self) -> [u8; 20] {
-        let mut out = [0u8; 20];
-        out[0] = self.scheme.byte();
-        out[1..].copy_from_slice(&self.hash);
-        out
-    }
-
-    /// The trading account this key owns.
-    pub fn owner(&self) -> OwnerAddress {
-        OwnerAddress::new(self.to_bytes())
-    }
-}
-
-impl Serialize for KeyAddress {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_bytes(&self.to_bytes())
-    }
-}
-
-impl<'de> Deserialize<'de> for KeyAddress {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let bytes = serde_bytes::ByteArray::<20>::deserialize(deserializer)?;
-        Self::from_bytes(bytes.into_array()).map_err(serde::de::Error::custom)
+/// A key's address is its account: `scheme byte || keccak256(scheme byte ||
+/// public key)[..19]`, so the first byte names the scheme.
+impl OwnerAddress {
+    /// The scheme the first byte names, refusing an unknown byte.
+    pub fn scheme(&self) -> Result<Scheme, KeyError> {
+        Scheme::try_from(self.as_bytes()[0])
     }
 }
 
@@ -214,10 +168,10 @@ mod tests {
         let mut preimage = vec![0x02];
         preimage.extend_from_slice(&[7u8; 1952]);
         let hash = Keccak256::digest(&preimage);
-        let bytes = address.to_bytes();
+        let bytes = address.into_bytes();
         assert_eq!(bytes[0], 0x02, "first byte is the scheme");
         assert_eq!(&bytes[1..], &hash[..19], "rest is the hash prefix");
-        assert_eq!(address.scheme(), Scheme::MlDsa65);
+        assert_eq!(address.scheme(), Ok(Scheme::MlDsa65));
     }
 
     #[test]
@@ -225,7 +179,7 @@ mod tests {
         let raw = [9u8; 32];
         let key = PublicKey::new(Scheme::Ed25519, raw.to_vec()).expect("Ed25519 key length");
         assert_ne!(
-            key.address().to_bytes(),
+            key.address().into_bytes(),
             crate::crypto::pubkey_to_owner(&raw),
             "a v3 Ed25519 key owns a different account from its v2 owner"
         );
@@ -260,7 +214,7 @@ mod tests {
     #[test]
     fn unknown_scheme_byte_is_refused() {
         assert_eq!(
-            KeyAddress::from_bytes([0x00; 20]),
+            OwnerAddress::new([0x00; 20]).scheme(),
             Err(KeyError::UnknownScheme(0x00))
         );
         assert_eq!(Scheme::try_from(0x03), Err(KeyError::UnknownScheme(0x03)));
@@ -282,15 +236,5 @@ mod tests {
                 len: 3309
             })
         );
-    }
-
-    #[test]
-    fn address_encodes_as_bin20() {
-        let key = PublicKey::new(Scheme::Ed25519, vec![1; 32]).expect("Ed25519 key length");
-        let address = key.address();
-        let bytes = rmp_serde::to_vec(&address).expect("address encodes");
-        assert_eq!(&bytes[..2], &[0xc4, 20], "bin8 header with length 20");
-        let back: KeyAddress = rmp_serde::from_slice(&bytes).expect("address decodes");
-        assert_eq!(back, address);
     }
 }

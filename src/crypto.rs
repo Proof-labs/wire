@@ -1,7 +1,6 @@
 use ed25519_dalek::{Signature, VerifyingKey};
 use sha3::{Digest, Keccak256};
 
-use crate::keys::KeyAddress;
 use crate::types::{ExecError, InsurancePoolId, OwnerAddress};
 
 /// Domain separator for v3 signing messages. Bumped from v2 when the
@@ -132,7 +131,7 @@ pub fn registered_signing_message(
     chain_id: &[u8; 32],
     action_type: u8,
     seq: u64,
-    address: &KeyAddress,
+    address: &crate::types::OwnerAddress,
     payload: &[u8],
 ) -> Vec<u8> {
     let cap = REGISTERED_DOMAIN_PREFIX
@@ -145,7 +144,7 @@ pub fn registered_signing_message(
     msg.push(crate::codec::REGISTERED_ENVELOPE_VERSION);
     msg.push(action_type);
     msg.extend_from_slice(&seq.to_be_bytes());
-    msg.extend_from_slice(&address.to_bytes());
+    msg.extend_from_slice(address.as_bytes());
     msg.extend_from_slice(payload);
     msg
 }
