@@ -149,6 +149,46 @@ pub fn registered_signing_message(
     msg
 }
 
+/// Verify a version 3 signature by `key` over [`registered_signing_message`].
+/// The engine and the gateway both call this, so they accept the same
+/// signatures.
+#[cfg(feature = "ml-dsa")]
+pub fn verify_registered(
+    chain_id: &[u8; 32],
+    key: &crate::keys::PublicKey,
+    signature: &crate::keys::KeySignature,
+    action_type: u8,
+    seq: u64,
+    payload: &[u8],
+) -> Result<(), ExecError> {
+    use crate::keys::Scheme;
+    if signature.scheme() != key.scheme() {
+        return Err(ExecError::InvalidSignature);
+    }
+    let msg = registered_signing_message(chain_id, action_type, seq, &key.address(), payload);
+    match key.scheme() {
+        Scheme::Ed25519 => {
+            let public: [u8; 32] = key
+                .as_bytes()
+                .try_into()
+                .map_err(|_| ExecError::InvalidSignature)?;
+            let signature: [u8; 64] = signature
+                .as_bytes()
+                .try_into()
+                .map_err(|_| ExecError::InvalidSignature)?;
+            VerifyingKey::from_bytes(&public)
+                .and_then(|public| public.verify_strict(&msg, &Signature::from_bytes(&signature)))
+                .map_err(|_| ExecError::InvalidSignature)
+        }
+        Scheme::MlDsa65 => aws_lc_rs::signature::UnparsedPublicKey::new(
+            &aws_lc_rs::signature::ML_DSA_65,
+            key.as_bytes(),
+        )
+        .verify(&msg, signature.as_bytes())
+        .map_err(|_| ExecError::InvalidSignature),
+    }
+}
+
 /// Verify an Ed25519 signature over the canonical v3 signing message.
 ///
 /// Uses `verify_strict` which rejects non-canonical S values and small-order
@@ -174,10 +214,65 @@ pub fn verify_signature(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use ed25519_dalek::SigningKey;
+
+    /// Both schemes verify their own signature and refuse a changed message
+    /// or a signature of the other scheme.
+    #[cfg(feature = "ml-dsa")]
+    #[test]
+    fn verify_registered_checks_each_scheme() {
+        use crate::keys::{KeySignature, PublicKey, Scheme};
+        use aws_lc_rs::signature::{KeyPair, PqdsaKeyPair, ML_DSA_65_SIGNING};
+
+        let ed = SigningKey::from_bytes(&[7; 32]);
+        let ed_key = PublicKey::new(Scheme::Ed25519, ed.verifying_key().to_bytes().to_vec())
+            .expect("Ed25519 key length");
+        let ml = PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).expect("ML-DSA-65 key generates");
+        let ml_key = PublicKey::new(Scheme::MlDsa65, ml.public_key().as_ref().to_vec())
+            .expect("ML-DSA-65 key length");
+        let sign = |key: &PublicKey, payload: &[u8]| -> KeySignature {
+            let msg = registered_signing_message(&UNBOUND_CHAIN_ID, 9, 1, &key.address(), payload);
+            let bytes = match key.scheme() {
+                Scheme::Ed25519 => {
+                    use ed25519_dalek::Signer;
+                    ed.sign(&msg).to_bytes().to_vec()
+                }
+                Scheme::MlDsa65 => {
+                    let mut out = vec![0; ML_DSA_65_SIGNING.signature_len()];
+                    let len = ml.sign(&msg, &mut out).expect("ML-DSA-65 signs");
+                    out.truncate(len);
+                    out
+                }
+            };
+            KeySignature::new(key.scheme(), bytes).expect("signature length")
+        };
+        for key in [&ed_key, &ml_key] {
+            let signature = sign(key, b"payload");
+            assert!(
+                verify_registered(&UNBOUND_CHAIN_ID, key, &signature, 9, 1, b"payload").is_ok(),
+                "{:?} verifies its own signature",
+                key.scheme()
+            );
+            assert!(
+                matches!(
+                    verify_registered(&UNBOUND_CHAIN_ID, key, &signature, 9, 1, b"changed"),
+                    Err(ExecError::InvalidSignature)
+                ),
+                "{:?} refuses a changed payload",
+                key.scheme()
+            );
+        }
+        assert!(
+            matches!(
+                verify_registered(&UNBOUND_CHAIN_ID, &ml_key, &sign(&ed_key, b"p"), 9, 1, b"p"),
+                Err(ExecError::InvalidSignature)
+            ),
+            "a signature of the other scheme is refused"
+        );
+    }
 
     fn test_keypair() -> SigningKey {
         SigningKey::from_bytes(&[0x42; 32])
