@@ -288,6 +288,11 @@ fn folded_events() -> Vec<Event> {
             solana_tx_sig: vec![0xF7; 64],
             signer: Some(SIGNER),
         },
+        Event::AccountFeeOverrideSet {
+            account: owner,
+            taker_fee_bps: 3,
+            maker_fee_bps: 1,
+        },
         Event::WithdrawalFailed {
             withdrawal_id: 78,
             owner: OWNER,

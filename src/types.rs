@@ -3618,9 +3618,8 @@ pub struct AccountFeeOverride {
 /// later fill the account takes part in. The quorum is the authorization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountFeeOverrideChange {
-    /// Account whose fees change. 20-byte address.
-    #[serde(with = "crate::wire_bytes")]
-    pub account: [u8; 20],
+    /// Account whose fees change. Encoded as the bare 20-byte address.
+    pub account: OwnerAddress,
     /// New taker fee in basis points (0..10_000), or
     /// `FEE_OVERRIDE_REVERT_SENTINEL` to revert taker fills to market base.
     pub taker_fee_bps: u32,
@@ -3628,15 +3627,48 @@ pub struct AccountFeeOverrideChange {
     /// `FEE_OVERRIDE_REVERT_SENTINEL` to revert maker fills to market base.
     pub maker_fee_bps: u32,
     /// Replay-guard sequence: must exceed the account's stored sequence,
-    /// at proposal and again at execution.
-    pub seq: u64,
+    /// at proposal and again at execution. Encoded as the bare `u64`.
+    pub seq: FeeOverrideSeq,
+}
+
+impl AccountFeeOverrideChange {
+    pub const fn new(
+        account: OwnerAddress,
+        taker_fee_bps: u32,
+        maker_fee_bps: u32,
+        seq: FeeOverrideSeq,
+    ) -> Self {
+        Self {
+            account,
+            taker_fee_bps,
+            maker_fee_bps,
+            seq,
+        }
+    }
+
+    /// The override this change stores for its account.
+    pub const fn fee_override(&self) -> AccountFeeOverride {
+        AccountFeeOverride {
+            taker_fee_bps: self.taker_fee_bps,
+            maker_fee_bps: self.maker_fee_bps,
+        }
+    }
 }
 
 /// The highest `seq` the admin quorum's `SetAccountFeeOverride` has accepted
 /// for an account, stored at `keys::account_fee_override_seq(account)`. A
 /// later change must name a higher one. Serialized as the bare `u64`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct FeeOverrideSeq(pub u64);
+
+/// The bare decimal `u64`, so an error message reads as it did when the seq
+/// was a plain integer.
+impl fmt::Display for FeeOverrideSeq {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
 
 /// Status of a pending withdrawal.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -4141,7 +4173,7 @@ pub enum Event {
     /// off-chain consumers can mirror the override without re-reading
     /// state.
     AccountFeeOverrideSet {
-        account: [u8; 20],
+        account: OwnerAddress,
         taker_fee_bps: u32,
         maker_fee_bps: u32,
     },
@@ -5593,8 +5625,8 @@ pub enum ExecError {
     /// no-op path too, so even an identical-payload replay against a
     /// stale seq is rejected here.
     FeeOverrideStaleSeq {
-        cmd_seq: u64,
-        stored_seq: u64,
+        cmd_seq: FeeOverrideSeq,
+        stored_seq: FeeOverrideSeq,
     },
     /// `PlaceOrder` price is not an exact multiple of the market's
     /// `tick_size`. Makes the orderbook coarser at high precision
@@ -7375,6 +7407,20 @@ mod tests {
             writer.into_vec(),
             expected.into_vec(),
             "an OwnerAddress field must write the bytes a raw byte-array field writes"
+        );
+    }
+
+    /// The stale-seq refusal's log names both seqs as bare integers, as it
+    /// did when its fields were plain `u64`s.
+    #[test]
+    fn a_stale_fee_override_seq_logs_bare_integers() {
+        let refusal = ExecError::FeeOverrideStaleSeq {
+            cmd_seq: FeeOverrideSeq(4),
+            stored_seq: FeeOverrideSeq(5),
+        };
+        assert_eq!(
+            refusal.to_string(),
+            "stale SetAccountFeeOverride seq: cmd seq 4 <= stored seq 5 (replay or out-of-order tx)"
         );
     }
 

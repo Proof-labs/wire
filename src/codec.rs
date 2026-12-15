@@ -1035,8 +1035,9 @@ mod tests {
     };
     use crate::types::{
         AccountFeeOverrideChange, AmendOrder, AmendOrders, ApproveAgent, CancelOrder,
-        CancelReplaceOrder, CreateMarket, CreateSubAccount, OrderEntry, OrderKind, OwnerAddress,
-        PlaceOrder, RevokeAgent, Side, SubAccountTransfer, TimeInForce, WithdrawRequest,
+        CancelReplaceOrder, CreateMarket, CreateSubAccount, FeeOverrideSeq, OrderEntry, OrderKind,
+        OwnerAddress, PlaceOrder, RevokeAgent, Side, SubAccountTransfer, TimeInForce,
+        WithdrawRequest,
     };
 
     fn test_key() -> ed25519_dalek::SigningKey {
@@ -1194,12 +1195,12 @@ mod tests {
                 Action::ProposeAdminAction(ProposeAdminAction {
                     proposer: SignerAddress([0xA1; 20]),
                     registry_version: RegistryVersion(1),
-                    action: AdminAction::SetAccountFeeOverride(AccountFeeOverrideChange {
-                        account: [0xDD; 20],
-                        taker_fee_bps: 3,
-                        maker_fee_bps: 0,
-                        seq: 1,
-                    }),
+                    action: AdminAction::SetAccountFeeOverride(AccountFeeOverrideChange::new(
+                        OwnerAddress::new([0xDD; 20]),
+                        3,
+                        0,
+                        FeeOverrideSeq(1),
+                    )),
                 }),
                 500,
                 PROPOSE_SET_ACCOUNT_FEE_OVERRIDE_HEX.trim(),
