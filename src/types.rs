@@ -925,6 +925,8 @@ pub struct SetValidators {
 pub enum ValidatorSetRefusal {
     /// The set names no validator.
     Empty,
+    /// The set names more validators than the chain allows.
+    TooMany { count: usize, max: usize },
     /// The set names this address more than once.
     Duplicate { address: OwnerAddress },
     /// No key is registered under this address.
@@ -939,6 +941,9 @@ impl core::fmt::Display for ValidatorSetRefusal {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
             Self::Empty => write!(f, "the set is empty"),
+            Self::TooMany { count, max } => {
+                write!(f, "the set names {count} validators, at most {max} allowed")
+            }
             Self::Duplicate { address } => write!(f, "{address} is listed twice"),
             Self::UnregisteredKey { address } => write!(f, "no key is registered under {address}"),
             Self::NoRecordedSet => write!(f, "the chain has no recorded validator set"),
@@ -6565,7 +6570,7 @@ impl ExecError {
                 "The version 3 envelope names an address with no registered key. Send RegisterKey first; the key can sign from the next block."
             }
             ExecError::ValidatorSetRefused(_) => {
-                "A SetValidators the engine cannot apply: an empty or duplicated set, an address with no registered key, a chain with no recorded validator set, or a change still pending. The refusal names which."
+                "A SetValidators the engine cannot apply: an empty or duplicated set, more than 100 addresses, an address with no registered key, a chain with no recorded validator set, or a change still pending. The refusal names which."
             }
             ExecError::UpgradeMaintenanceWindow { .. } => {
                 "The node refused this submission during the maintenance window. Retry after the chain reaches the upgrade height."
