@@ -607,6 +607,16 @@ pub struct SubAccount {
     pub created_height: u64,
 }
 
+/// The public key registered under a version 3 address. `scheme` is the
+/// address's first byte (`exchange-wire/BYTES.md`, "Address type bytes").
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountKey {
+    pub address: Address,
+    pub scheme: u8,
+    #[serde(with = "serde_bytes")]
+    pub key: Vec<u8>,
+}
+
 // ---------------------------------------------------------------------------
 // Accounts
 // ---------------------------------------------------------------------------
