@@ -81,7 +81,7 @@ curl -fsSL https://raw.githubusercontent.com/Proof-labs/wire/v<MAJOR.MINOR.PATCH
 Decode every file in the directories you consume and fail on any error, so a
 new file is covered without a code change. The same set ships as
 `golden-vectors.tgz` on each engine release. To see drift before it is
-released, also decode the mirror's `dev` branch: a failure there is a change
+released, also decode the mirror's `main` branch: a failure there is a change
 your decoder will need when you next move the pin.
 
 ## Invariants CI enforces

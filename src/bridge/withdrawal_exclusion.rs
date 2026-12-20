@@ -36,7 +36,7 @@
 //! cannot name an admitted authorization digest. No Proof action accepts
 //! these bytes.
 //!
-//! [pre-admission exclusion]: https://github.com/Proof-labs/ProofOfBrain/blob/dev/delivery/epics/bridge-hot-sweep-and-withdrawals.md#pre-admission-deadline
+//! [pre-admission exclusion]: https://github.com/Proof-labs/ProofOfBrain/blob/HEAD/delivery/epics/bridge-hot-sweep-and-withdrawals.md#pre-admission-deadline
 
 use super::fields::{domains, read_array, read_i64, read_u64};
 use super::{
