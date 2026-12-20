@@ -31,9 +31,9 @@ pub mod ids;
 mod locator_suffix;
 #[cfg(feature = "bridge")]
 pub mod payload;
-#[cfg(feature = "bridge")]
+#[cfg(any(feature = "bridge", feature = "full"))]
 pub mod queue_authorization;
-#[cfg(feature = "bridge")]
+#[cfg(any(feature = "bridge", feature = "full"))]
 pub mod tier;
 pub mod units;
 #[cfg(any(feature = "bridge", feature = "full"))]
@@ -61,11 +61,11 @@ pub use locator_suffix::{DepositTransferId, LocatorSuffix, ReservedInnerIndex};
 pub use payload::{
     BridgeReceiptV1, PayloadError, ReceiptQuorumKind, TerminalState, WithdrawalAuthorizationV1,
 };
-#[cfg(feature = "bridge")]
+#[cfg(any(feature = "bridge", feature = "full"))]
 pub use queue_authorization::{
     AdmissionDeadlines, QueueAuthorizationError, WithdrawalAuthorizationV2,
 };
-#[cfg(feature = "bridge")]
+#[cfg(any(feature = "bridge", feature = "full"))]
 pub use tier::{UnknownVaultTier, VaultTier};
 pub use units::{MicroUsdc, UnitsError};
 #[cfg(any(feature = "bridge", feature = "full"))]

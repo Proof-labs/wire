@@ -1,8 +1,10 @@
 use super::*;
+#[cfg(feature = "bridge")]
 use crate::bridge::{RegistryEpoch, Slot, WithdrawalAuthorizationV1};
 use layout as L;
 
 const LEN: usize = WithdrawalAuthorizationV2::ENCODED_LEN;
+#[cfg(feature = "bridge")]
 const LEGACY_LEN: usize = WithdrawalAuthorizationV1::ENCODED_LEN;
 /// The last zero-padding byte of the domain.
 const DOMAIN_PAD: usize = L::DEPLOYMENT_ID - 1;
@@ -73,6 +75,7 @@ fn authorization_digest_matches_the_golden_sha256() {
 }
 
 #[test]
+#[cfg(feature = "bridge")]
 fn legacy_authorization_and_queue_authorization_are_disjoint() {
     let modern = authorization();
     let legacy = WithdrawalAuthorizationV1 {

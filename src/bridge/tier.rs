@@ -1,5 +1,6 @@
 //! The vault tier a client payload names.
 
+#[cfg(feature = "bridge")]
 use borsh::{BorshDeserialize, BorshSerialize};
 
 /// A `vault_tier` discriminant outside the defined set, `0` included.
@@ -12,9 +13,8 @@ pub struct UnknownVaultTier {
 /// One of the three program-owned custody vaults. Wire starts at `1` — a
 /// zeroed account byte is invalid, not `Hot`. `Ord` = release speed, so
 /// "promote to slower tier" is well-defined.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, BorshSerialize, BorshDeserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "bridge", derive(BorshSerialize, BorshDeserialize))]
 pub enum VaultTier {
     /// Working float for routine withdrawals. Low quorum, small cap, seconds.
     Hot,

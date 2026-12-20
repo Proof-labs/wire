@@ -2999,6 +2999,11 @@ impl VotePauseBridge {
     }
 }
 
+pub use crate::withdrawal_admission::{
+    AdmissionSlot, RecordWithdrawalAdmission, WithdrawalAdmissionRefusal,
+    WithdrawalAdmissionSignature,
+};
+
 /// Why a bridge vote failed verification
 /// ([`ExecError::BridgeVoteInvalid`], code 146).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3024,6 +3029,8 @@ pub enum BridgeVoteRefusal {
     ReservedDepositInnerIndex { locator: DepositLocator },
     /// The vote's signing time is out of bounds.
     SignedTime(SignedTimeRefusal),
+    /// A finalized admission certificate was refused.
+    Admission(WithdrawalAdmissionRefusal),
 }
 
 /// Why a bridge-operator message's `signed_at_ms` is refused. Every vote
@@ -3103,6 +3110,7 @@ impl fmt::Display for BridgeVoteRefusal {
                 )
             }
             Self::SignedTime(refusal) => write!(f, "vote {refusal}"),
+            Self::Admission(refusal) => write!(f, "withdrawal admission: {refusal:?}"),
         }
     }
 }

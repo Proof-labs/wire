@@ -210,6 +210,7 @@ define_actions! {
     CancelClientOrders => 55,    // 0x37 — cancel one or more orders by client id
     AmendOrders => 56,           // 0x38 — amend one or more resting orders
     RegisterKey => 57,           // 0x39 — register a public key under its address
+    RecordWithdrawalAdmission => 60, // 0x3C — finalized funded admission certificate
 }
 
 impl EncodePayload for VoteDepositV2 {
@@ -288,6 +289,7 @@ pub const fn action_block_phase(action_type: ActionType) -> BlockPhase {
         // The custody actions share the credit-band phase: the payout record
         // and the bridge votes land before any settlement in the block.
         | ActionType::RecordWithdrawalPayout
+        | ActionType::RecordWithdrawalAdmission
         | ActionType::VoteWithdrawalPaid
         | ActionType::VoteDeposit
         | ActionType::VotePauseBridge
@@ -1218,6 +1220,7 @@ impl Action {
             | Self::ExecuteTriggers(_)
             | Self::VoteWithdrawalPaid(_)
             | Self::RecordWithdrawalPayout(_)
+            | Self::RecordWithdrawalAdmission(_)
             | Self::VoteDeposit(_)
             | Self::VoteDepositV2(_)
             | Self::VotePauseBridge(_)
@@ -4308,6 +4311,10 @@ mod tests {
             ),
             (ActionType::VoteDeposit, BlockPhase::PriceCreditPrefix),
             (ActionType::VotePauseBridge, BlockPhase::PriceCreditPrefix),
+            (
+                ActionType::RecordWithdrawalAdmission,
+                BlockPhase::PriceCreditPrefix,
+            ),
             (
                 ActionType::VoteWithdrawalPayoutDead,
                 BlockPhase::PriceCreditPrefix,
