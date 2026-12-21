@@ -1,6 +1,8 @@
 //! Version 2 node read responses: public views encoded as MessagePack maps keyed by field name.
 //! A view uses `Option` for absence and ends each enum with `Unknown`,
 //! so readers skip keys and variants they do not know and storage can change underneath.
+//! A view carries only public data. The owner-bound withdrawal progress route
+//! limits lookup to the authenticated owner's withdrawal.
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
