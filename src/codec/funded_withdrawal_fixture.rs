@@ -12,7 +12,7 @@ use proof_wire::bridge::clock_observation::ClockObservation;
 use proof_wire::bridge::ids::ProofChainId;
 #[cfg(test)]
 use proof_wire::codec::sign_and_encode_payload;
-use proof_wire::codec::{decode_tx_raw, encode_signed_tx_raw, DecodedTxRaw};
+use proof_wire::codec::{decode_tx_raw, encode_signed_tx_raw, TxSigner};
 use proof_wire::crypto::{pubkey_to_owner, verify_signature};
 use proof_wire::types::{ExecError, OperatorKey, OperatorSignature, OwnerAddress, WithdrawRequest};
 
@@ -56,7 +56,10 @@ pub(super) struct SignedFundedWithdrawRequest {
 
 pub(super) struct CanonicalFundedWithdrawRequest {
     pub(super) action: FundedWithdrawRequest,
-    envelope: DecodedTxRaw,
+    payload: FixtureBytes,
+    seq: u64,
+    pubkey: [u8; 32],
+    signature: [u8; 64],
 }
 
 impl<'de> Deserialize<'de> for ClockShares {
@@ -123,12 +126,17 @@ impl FundedWithdrawRequest {
                 "not a funded withdrawal fixture".into(),
             ));
         }
+        let TxSigner::InlineEd25519 { pubkey, signature } = envelope.signer else {
+            return Err(ExecError::DecodeError(
+                "the funded fixture requires an inline Ed25519 key".into(),
+            ));
+        };
         let canonical = encode_signed_tx_raw(
             FIXTURE_TAG,
             &envelope.payload,
             envelope.seq,
-            &envelope.pubkey,
-            &envelope.signature,
+            &pubkey,
+            &signature,
         )?;
         if canonical != bytes {
             return Err(ExecError::DecodeError("noncanonical envelope".into()));
@@ -140,7 +148,13 @@ impl FundedWithdrawRequest {
                 "noncanonical funded withdrawal payload".into(),
             ));
         }
-        Ok(CanonicalFundedWithdrawRequest { action, envelope })
+        Ok(CanonicalFundedWithdrawRequest {
+            action,
+            payload: FixtureBytes(envelope.payload),
+            seq: envelope.seq,
+            pubkey,
+            signature,
+        })
     }
 
     /// Check framing and identify the envelope signer without authorizing the debit.
@@ -158,19 +172,18 @@ impl CanonicalFundedWithdrawRequest {
         self,
         chain_id: ProofChainId,
     ) -> Result<SignedFundedWithdrawRequest, ExecError> {
-        let Self { action, envelope } = self;
         verify_signature(
             chain_id.as_bytes(),
-            &envelope.pubkey,
-            &envelope.signature,
+            &self.pubkey,
+            &self.signature,
             FIXTURE_TAG,
-            envelope.seq,
-            &envelope.payload,
+            self.seq,
+            &self.payload,
         )?;
         Ok(SignedFundedWithdrawRequest {
-            action,
-            signer: OwnerAddress::new(pubkey_to_owner(&envelope.pubkey)),
-            seq: envelope.seq,
+            action: self.action,
+            signer: OwnerAddress::new(pubkey_to_owner(&self.pubkey)),
+            seq: self.seq,
         })
     }
 }
