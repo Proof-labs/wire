@@ -8,7 +8,7 @@ use crate::bridge::{RegistryEpoch, Slot, UnixSeconds};
 use super::funded_withdrawal_fixture::*;
 use super::{
     canonical_action_type, decode_tx, decode_tx_raw, encode_signed_tx_raw, sign_and_encode_payload,
-    sign_and_encode_with_chain, Action, ActionType,
+    sign_and_encode_with_chain, Action, ActionType, TxSigner,
 };
 use crate::bridge::clock_observation::ClockObservation;
 use crate::bridge::ids::ProofChainId;
@@ -101,7 +101,7 @@ fn owner_and_operators_sign_one_common_bank() {
 }
 
 #[test]
-fn refuses_wrong_chain_and_payload_tampering() {
+fn refuses_wrong_chain_and_payload_tampering() -> Result<(), &'static str> {
     let mut action = request(&[1, 2, 3]);
     let signed = action
         .sign(CHAIN, NONCE, &owner_key())
@@ -109,16 +109,20 @@ fn refuses_wrong_chain_and_payload_tampering() {
     assert!(FundedWithdrawRequest::decode_signed(&signed, ProofChainId::new([9; 32])).is_err());
 
     let envelope = decode_tx_raw(&signed).expect("fixture envelope decodes");
+    let TxSigner::InlineEd25519 { pubkey, signature } = envelope.signer else {
+        return Err("the offline fixture must use an inline Ed25519 key");
+    };
     action.request.amount = 60_000_000;
     let tampered = encode_signed_tx_raw(
         FIXTURE_TAG,
         &action.encode_payload().expect("changed payload encodes"),
         NONCE,
-        &envelope.pubkey,
-        &envelope.signature,
+        &pubkey,
+        &signature,
     )
     .expect("tampered envelope encodes");
     assert!(FundedWithdrawRequest::decode_signed(&tampered, CHAIN).is_err());
+    Ok(())
 }
 
 #[test]
