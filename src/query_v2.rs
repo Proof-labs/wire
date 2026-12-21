@@ -491,6 +491,15 @@ pub struct FundedAdmittedWithdrawalPage {
     pub next_cursor: Option<WithdrawalId>,
 }
 
+/// Operator inputs for one unsettled funded withdrawal at a single committed state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FundedWithdrawalContext {
+    pub debit: FundedPendingWithdrawal,
+    pub authorization_digest: Option<WithdrawalAuthorizationDigest>,
+    pub registry: Option<OperatorRegistry>,
+    pub paused: bool,
+}
+
 /// A Squads payout a Dead threshold cleared from a withdrawal's slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClearedPayout {
