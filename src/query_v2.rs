@@ -336,6 +336,29 @@ pub struct Withdrawal {
     pub quarantined: bool,
 }
 
+/// A withdrawal's Proof status and independently attested custody milestone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WithdrawalProgress {
+    pub withdrawal_id: crate::bridge::WithdrawalId,
+    pub owner: Address,
+    pub request_height: crate::query::FinalizedHeight,
+    pub net_amount: crate::bridge::MicroUsdc,
+    pub status: WithdrawalStatus,
+    pub milestone: WithdrawalMilestone,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WithdrawalMilestone {
+    Unavailable,
+    Queued,
+    Paid,
+    RefundPending,
+    Refunded,
+    #[serde(other)]
+    Unknown,
+}
+
 // ---------------------------------------------------------------------------
 // Bridge custody
 // ---------------------------------------------------------------------------
