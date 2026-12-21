@@ -105,6 +105,23 @@ byte_newtype!(
     32
 );
 
+/// Fingerprint of a Proof chain's genesis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "full", derive(serde::Serialize, serde::Deserialize))]
+pub struct GenesisFingerprint(
+    #[cfg_attr(feature = "full", serde(with = "serde_bytes"))] pub [u8; Self::BYTE_LEN],
+);
+
+impl GenesisFingerprint {
+    /// Width of a Proof genesis fingerprint in bytes.
+    pub const BYTE_LEN: usize = 32;
+
+    /// Raw fingerprint bytes.
+    pub const fn as_bytes(&self) -> &[u8; Self::BYTE_LEN] {
+        &self.0
+    }
+}
+
 byte_newtype!(
     /// The genesis hash identifying a Solana cluster.
     SolanaGenesisHash,

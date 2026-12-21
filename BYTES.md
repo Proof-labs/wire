@@ -100,7 +100,12 @@ spelling derives from (`PlaceOrders`; JSON type `placeOrders`).
 | 0x3A | `RecordWithdrawalSettlement`        | shipped  |
 | 0x3B | `RecordExcludedWithdrawalRefund`    | allocated |
 | 0x3C | `RecordWithdrawalAdmission`         | finalized funded admission certificate |
+| 0x3D | `RequestFundedWithdrawal`           | owner debit with finalized Clock evidence |
 | ...  | up to 0xFF                         | —        |
+
+A Clock observation used for a funded debit is signed over
+`ascii32("bridge.withdrawal-clock.v1") || proof_genesis_fingerprint[32] || ClockObservation::encode()`.
+The generic Clock observation signature does not authorize a debit.
 
 ### List actions
 
@@ -164,6 +169,7 @@ are not outer transaction action bytes.
 | 0x24 | `SetAccountFeeOverride`           | governed; `AccountFeeOverrideChange` (`account`, `taker_fee_bps`, `maker_fee_bps`, `seq`); the quorum is the authorization. A fee above 10,000 basis points that is not the revert sentinel `u32::MAX` is refused with code 42, and a `seq` at or below the account's stored one with code 43, both at proposal and again at execution, where another change may have taken the `seq`. Emits `AccountFeeOverrideSet`. `seq` only has to rise: by convention it is the proposal's time in milliseconds. Pending proposals for one account execute in `seq` order: once a higher `seq` executes, every pending lower one fails with code 43. Vector `vectors/propose_set_account_fee_override.hex`: account `0xDD…DD`, taker 3 and maker 0 basis points, `seq` 1 |
 | 0x25 | `SetWithdrawalPolicy`             | governed; writes the `WithdrawalPolicy` (`fee_micro_usdc`, `min_withdrawal_micro_usdc`) every later `WithdrawRequest` uses; a minimum below the fee is refused. Emits `WithdrawalPolicySet`. Frozen vector in `codec.rs` (`set_withdrawal_policy_wire_vector_frozen`): $1 fee, $2 minimum |
 | 0x26 | `SetValidators`                   | governed; replaces the whole validator set with the keys registered under its addresses, each at the power it names (`[address, power]` pairs). Frozen vector in `codec.rs` (`set_validators_wire_vector_frozen`): one ML-DSA-65 address at power 100. Emits `ValidatorsSet`. The keys reach consensus as validator updates in the next block |
+| 0x27 | `SetFundedWithdrawalPolicy`       | governed; installs custody identity, Clock bounds, and debit policy while the bridge is paused |
 
 The unmerged insurance prototype's withdrawal tag `0x14` and treasury-registry
 placeholder `0x13` were never activated. They are not compatibility assignments:

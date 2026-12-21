@@ -248,7 +248,7 @@ fn accepted_boundary_values_round_trip() {
 fn wire_bridge_domains_do_not_collide_with_each_other_or_the_bridge_snapshot() {
     use crate::bridge::domains::{
         CLOCK_OBSERVATION, DEPOSIT_SWEEP, FINALIZED_WITHDRAWAL, HOT_WITHDRAWAL_REQUEST, WITHDRAWAL,
-        WITHDRAWAL_EXCLUSION, WITHDRAWAL_RECEIPT, WITHDRAWAL_V2,
+        WITHDRAWAL_CLOCK, WITHDRAWAL_EXCLUSION, WITHDRAWAL_RECEIPT, WITHDRAWAL_V2,
     };
     use std::collections::BTreeSet;
 
@@ -274,6 +274,7 @@ fn wire_bridge_domains_do_not_collide_with_each_other_or_the_bridge_snapshot() {
         HOT_WITHDRAWAL_REQUEST,
         WITHDRAWAL_V2,
         CLOCK_OBSERVATION,
+        WITHDRAWAL_CLOCK,
     ];
     let mut unique = BTreeSet::from(tags);
     assert_eq!(unique.len(), tags.len());

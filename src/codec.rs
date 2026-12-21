@@ -219,6 +219,7 @@ define_actions! {
     RecordWithdrawalSettlement => 58, // 0x3A — finalized funded settlement vote
     RecordExcludedWithdrawalRefund => 59, // 0x3B — finalized excluded withdrawal refund
     RecordWithdrawalAdmission => 60, // 0x3C — finalized funded admission certificate
+    RequestFundedWithdrawal => 61, // 0x3D — owner debit with finalized Clock evidence
 }
 
 impl EncodePayload for VoteDepositV2 {
@@ -316,6 +317,7 @@ pub const fn action_block_phase(action_type: ActionType) -> BlockPhase {
         | ActionType::ExecuteTriggers => BlockPhase::TriggerManagement,
         ActionType::PlaceOrders
         | ActionType::WithdrawRequest
+        | ActionType::RequestFundedWithdrawal
         | ActionType::ResolveEvent
         | ActionType::SetUserMarketLeverage
         | ActionType::CancelReplaceOrder
@@ -1212,6 +1214,7 @@ impl Action {
             Self::ApproveAdminAction(cmd) => cmd.action.is_tier2_capable(),
             // Listed one by one so a new action has to say whether it counts.
             Self::WithdrawRequest(_)
+            | Self::RequestFundedWithdrawal(_)
             | Self::ApproveAgent(_)
             | Self::RevokeAgent(_)
             | Self::SetUserMarketLeverage(_)
@@ -3219,7 +3222,7 @@ mod tests {
         // Exhaustive by construction: a new variant breaks this match until
         // it is added here, and this test then demands its BYTES.md row in
         // the same commit — the ledger's contract.
-        const ALL_INNER_TAGS: [AdminActionType; 31] = [
+        const ALL_INNER_TAGS: &[AdminActionType] = &[
             AdminActionType::CreateMarket,
             AdminActionType::UpdateAdminSignerRegistry,
             AdminActionType::Batch,
@@ -3251,6 +3254,7 @@ mod tests {
             AdminActionType::SetAccountFeeOverride,
             AdminActionType::SetWithdrawalPolicy,
             AdminActionType::SetValidators,
+            AdminActionType::SetFundedWithdrawalPolicy,
         ];
         for tag_type in ALL_INNER_TAGS {
             match tag_type {
@@ -3284,7 +3288,8 @@ mod tests {
                 | AdminActionType::UpdateMarketFees
                 | AdminActionType::SetAccountFeeOverride
                 | AdminActionType::SetWithdrawalPolicy
-                | AdminActionType::SetValidators => {}
+                | AdminActionType::SetValidators
+                | AdminActionType::SetFundedWithdrawalPolicy => {}
                 // Retired: a discriminant with no arm, never listed as assigned.
                 #[allow(deprecated)]
                 AdminActionType::CreateImpactMarket
@@ -4293,6 +4298,7 @@ mod tests {
             (ActionType::PlaceOrders, BlockPhase::Ordinary),
             (ActionType::CancelOrders, BlockPhase::TriggerManagement),
             (ActionType::WithdrawRequest, BlockPhase::Ordinary),
+            (ActionType::RequestFundedWithdrawal, BlockPhase::Ordinary),
             (ActionType::ApproveAgent, BlockPhase::AgentAuthority),
             (ActionType::RevokeAgent, BlockPhase::AgentAuthority),
             (ActionType::SetUserMarketLeverage, BlockPhase::Ordinary),

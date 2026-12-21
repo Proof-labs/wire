@@ -141,6 +141,9 @@ pub mod domains {
     /// `"bridge.clock-observation.v1"`, zero-padded. It tags a bridge
     /// operator's observation of a finalized Solana `Clock`.
     pub const CLOCK_OBSERVATION: [u8; 32] = ascii_domain(b"bridge.clock-observation.v1");
+
+    /// Tags a finalized Clock observation signed for a funded withdrawal.
+    pub const WITHDRAWAL_CLOCK: [u8; 32] = ascii_domain(b"bridge.withdrawal-clock.v1");
 }
 
 const MAX_TAG_LEN: usize = 32;

@@ -23,7 +23,7 @@ pub const MAX_LIST_ENTRIES: usize = 100;
 
 /// The entries of a list action: 1..=[`MAX_LIST_ENTRIES`], refused at decode
 /// otherwise.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct EntryList<T>(Vec<T>);
 
 impl<T> EntryList<T> {

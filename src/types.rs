@@ -482,9 +482,6 @@ pub struct AccountAddress(#[serde(with = "crate::wire_bytes")] pub [u8; 20]);
 /// every other module goes through [`OwnerAddress::as_bytes`] so no caller
 /// re-derives the layout.
 ///
-/// Deliberately no `From<[u8; 20]>`: the raw-to-typed wrap must stay a
-/// visible `OwnerAddress::new` call at the exact ingress that first learns
-/// the address, so a reviewer can grep every place bytes become an owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub struct OwnerAddress([u8; 20]);
 
@@ -508,6 +505,12 @@ impl OwnerAddress {
     /// layout; a segment of the wrong length is `None`, never a truncation.
     pub fn from_key_segment(segment: &[u8]) -> Option<Self> {
         <[u8; 20]>::try_from(segment).ok().map(Self)
+    }
+}
+
+impl From<[u8; 20]> for OwnerAddress {
+    fn from(bytes: [u8; 20]) -> Self {
+        Self::new(bytes)
     }
 }
 
@@ -911,6 +914,7 @@ pub enum AdminAction {
     /// Replaces the whole validator set with the keys registered under
     /// these addresses, each at the power it names.
     SetValidators(SetValidators),
+    SetFundedWithdrawalPolicy(SetFundedWithdrawalPolicy),
 }
 
 /// Payload of [`AdminAction::SetValidators`]: the complete new validator
@@ -1428,6 +1432,8 @@ pub enum AdminActionType {
     SetWithdrawalPolicy = 37,
     /// Replaces the validator set.
     SetValidators = 38,
+    /// Installs the funded debit policy and its authorized Clock registry.
+    SetFundedWithdrawalPolicy = 39,
 }
 
 impl AdminAction {
@@ -1464,6 +1470,7 @@ impl AdminAction {
             Self::SetAccountFeeOverride(_) => AdminActionType::SetAccountFeeOverride,
             Self::SetWithdrawalPolicy(_) => AdminActionType::SetWithdrawalPolicy,
             Self::SetValidators(_) => AdminActionType::SetValidators,
+            Self::SetFundedWithdrawalPolicy(_) => AdminActionType::SetFundedWithdrawalPolicy,
         }
     }
 
@@ -1504,7 +1511,8 @@ impl AdminAction {
             | Self::UpdateMarketFees(_)
             | Self::SetAccountFeeOverride(_)
             | Self::SetWithdrawalPolicy(_)
-            | Self::SetValidators(_) => false,
+            | Self::SetValidators(_)
+            | Self::SetFundedWithdrawalPolicy(_) => false,
         }
     }
 }
@@ -3003,6 +3011,9 @@ impl VotePauseBridge {
     }
 }
 
+pub use crate::bridge::clock_observation::{
+    RequestFundedWithdrawal, SetFundedWithdrawalPolicy, MAX_WITHDRAWAL_CLOCK_SHARES,
+};
 pub use crate::withdrawal_admission::{
     AdmissionSlot, RecordWithdrawalAdmission, WithdrawalAdmissionRefusal,
     WithdrawalAdmissionSignature,
@@ -3043,6 +3054,10 @@ pub enum BridgeVoteRefusal {
     Admission(WithdrawalAdmissionRefusal),
     /// A finalized withdrawal settlement vote was refused.
     Settlement(WithdrawalSettlementRefusal),
+    /// The funded debit's Clock evidence did not authorize its deadline.
+    WithdrawalClock,
+    /// The funded route has no usable policy for the current registry.
+    FundedRouteUnavailable,
 }
 
 /// Why a bridge-operator message's `signed_at_ms` is refused. Every vote
@@ -3124,6 +3139,8 @@ impl fmt::Display for BridgeVoteRefusal {
             Self::SignedTime(refusal) => write!(f, "vote {refusal}"),
             Self::Admission(refusal) => write!(f, "withdrawal admission: {refusal:?}"),
             Self::Settlement(refusal) => write!(f, "withdrawal settlement: {refusal:?}"),
+            Self::WithdrawalClock => write!(f, "withdrawal Clock evidence was refused"),
+            Self::FundedRouteUnavailable => write!(f, "funded withdrawal route is unavailable"),
         }
     }
 }

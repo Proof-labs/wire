@@ -1,37 +1,24 @@
-//! Offline funded withdrawal carrier. Neither its tag nor its Clock signing
-//! domain is a network contract.
+//! Offline funded withdrawal carrier. Its action tag is not a network contract.
 
 use std::fmt;
 use std::ops::Deref;
 
+#[cfg(test)]
 use ed25519_dalek::SigningKey;
 use serde::de::{self, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
 use proof_wire::bridge::clock_observation::ClockObservation;
 use proof_wire::bridge::ids::ProofChainId;
-use proof_wire::codec::{
-    decode_tx_raw, encode_signed_tx_raw, sign_and_encode_payload, DecodedTxRaw,
-};
+#[cfg(test)]
+use proof_wire::codec::sign_and_encode_payload;
+use proof_wire::codec::{decode_tx_raw, encode_signed_tx_raw, DecodedTxRaw};
 use proof_wire::crypto::{pubkey_to_owner, verify_signature};
-use proof_wire::query_v2::GenesisFingerprint;
 use proof_wire::types::{ExecError, OperatorKey, OperatorSignature, OwnerAddress, WithdrawRequest};
 
 // The existing sentinel is never assigned to an action on the network.
 pub(super) const FIXTURE_TAG: u8 = u8::MAX;
 pub(super) const FIXTURE_ROSTER_SIZE: usize = 4;
-
-pub(super) fn clock_message(
-    genesis: GenesisFingerprint,
-    observation: &ClockObservation,
-) -> Vec<u8> {
-    [
-        b"offline funded withdrawal Clock fixture\0".as_slice(),
-        &genesis.0,
-        &observation.encode(),
-    ]
-    .concat()
-}
 
 pub(super) struct FixtureBytes(pub(super) Vec<u8>);
 
@@ -115,6 +102,7 @@ impl FundedWithdrawRequest {
             .map_err(|err| ExecError::InternalError(err.to_string()))
     }
 
+    #[cfg(test)]
     pub(super) fn sign(
         &self,
         chain_id: ProofChainId,
@@ -156,6 +144,7 @@ impl FundedWithdrawRequest {
     }
 
     /// Check framing and identify the envelope signer without authorizing the debit.
+    #[cfg(test)]
     pub(super) fn decode_signed(
         bytes: &[u8],
         chain_id: ProofChainId,

@@ -5,6 +5,8 @@ use crate::bridge::{DeploymentId, DepositTokenAccount};
 use crate::query::FinalizedHeight;
 use crate::types::MicroUsdc;
 
+pub use crate::bridge::ids::GenesisFingerprint;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DepositCreditOrdinal(pub u32);
 
@@ -14,10 +16,6 @@ pub struct DepositCreditPosition {
     pub height: FinalizedHeight,
     pub ordinal: DepositCreditOrdinal,
 }
-
-/// Fingerprint of the Proof genesis a journal belongs to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct GenesisFingerprint(#[serde(with = "serde_bytes")] pub [u8; 32]);
 
 /// Identity of one journal generation. An unproven generation is fenced and
 /// never resumed; a rebuild starts a new one.

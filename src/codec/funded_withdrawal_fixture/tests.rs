@@ -44,7 +44,7 @@ fn request(roster: &[u8]) -> FundedWithdrawRequest {
                 signer: OperatorKey::new(signer.verifying_key().to_bytes()),
                 signature: OperatorSignature::new(
                     signer
-                        .sign(&clock_message(GENESIS, &observation))
+                        .sign(&observation.withdrawal_signing_bytes(GENESIS))
                         .to_bytes(),
                 ),
             }
@@ -88,14 +88,14 @@ fn owner_and_operators_sign_one_common_bank() {
     for share in decoded.shares.0 {
         let key = VerifyingKey::from_bytes(share.signer.as_bytes()).expect("fixture operator key");
         let sig = Signature::from_bytes(share.signature.as_bytes());
-        key.verify_strict(&clock_message(GENESIS, &decoded.observation), &sig)
+        key.verify_strict(&decoded.observation.withdrawal_signing_bytes(GENESIS), &sig)
             .expect("operator signed the shared Clock observation");
         let another_bank = ClockObservation {
             finalized_blockhash: SolanaBlockhash::new([27; 32]),
             ..decoded.observation
         };
         assert!(key
-            .verify_strict(&clock_message(GENESIS, &another_bank), &sig)
+            .verify_strict(&another_bank.withdrawal_signing_bytes(GENESIS), &sig)
             .is_err());
     }
 }

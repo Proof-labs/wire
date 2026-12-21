@@ -16,10 +16,14 @@
 use super::epoch::RegistryEpoch;
 use super::fields::domains;
 use super::ids::{
-    DeploymentId, OperatorSignature, ProofChainId, SolanaBlockhash, SolanaClockDigest,
-    SolanaGenesisHash,
+    DeploymentId, GenesisFingerprint, OperatorSignature, ProofChainId, SolanaBlockhash,
+    SolanaClockDigest, SolanaGenesisHash,
 };
 use super::{Slot, UnixSeconds};
+
+const WITHDRAWAL_CLOCK_DOMAIN_END: usize = domains::WITHDRAWAL_CLOCK.len();
+const WITHDRAWAL_CLOCK_GENESIS_END: usize =
+    WITHDRAWAL_CLOCK_DOMAIN_END + GenesisFingerprint::BYTE_LEN;
 
 #[cfg(feature = "full")]
 mod scalar_serde;
@@ -78,6 +82,25 @@ impl ClockObservation {
         out[L::REGISTRY_EPOCH..L::END].copy_from_slice(&self.registry_epoch.to_u64().to_le_bytes());
         out
     }
+
+    /// The signing bytes for a funded withdrawal debit. The Proof genesis
+    /// fingerprint disambiguates deployments that reuse a chain ID.
+    #[must_use]
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "constant ranges match the fixed-width fields"
+    )]
+    pub fn withdrawal_signing_bytes(
+        &self,
+        proof_genesis: GenesisFingerprint,
+    ) -> [u8; WITHDRAWAL_CLOCK_GENESIS_END + Self::ENCODED_LEN] {
+        let mut out = [0; WITHDRAWAL_CLOCK_GENESIS_END + Self::ENCODED_LEN];
+        out[..WITHDRAWAL_CLOCK_DOMAIN_END].copy_from_slice(&domains::WITHDRAWAL_CLOCK);
+        out[WITHDRAWAL_CLOCK_DOMAIN_END..WITHDRAWAL_CLOCK_GENESIS_END]
+            .copy_from_slice(proof_genesis.as_bytes());
+        out[WITHDRAWAL_CLOCK_GENESIS_END..].copy_from_slice(&self.encode());
+        out
+    }
 }
 
 mod layout {
@@ -107,6 +130,14 @@ pub struct SignedClockObservation {
     /// The claimed signature over [`ClockObservation::encode`].
     pub signature: OperatorSignature,
 }
+
+#[cfg(feature = "full")]
+mod withdrawal;
+#[cfg(feature = "full")]
+pub use withdrawal::{
+    RequestFundedWithdrawal, SetFundedWithdrawalPolicy, WithdrawalClockShare,
+    MAX_WITHDRAWAL_CLOCK_SHARES, WITHDRAWAL_CLOCK_QUORUM,
+};
 
 #[cfg(test)]
 mod tests;
