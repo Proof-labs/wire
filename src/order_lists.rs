@@ -34,6 +34,14 @@ impl<T> EntryList<T> {
     pub fn as_slice(&self) -> &[T] {
         &self.0
     }
+
+    pub(crate) fn deserialize_bounded<'de, D, const LIMIT: usize>(d: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+        T: Deserialize<'de>,
+    {
+        d.deserialize_seq(EntriesVisitor::<T, LIMIT>(PhantomData))
+    }
 }
 
 impl<T> TryFrom<Vec<T>> for EntryList<T> {
@@ -69,27 +77,25 @@ impl<T: Serialize> Serialize for EntryList<T> {
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for EntryList<T> {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        d.deserialize_seq(EntriesVisitor(PhantomData))
+        Self::deserialize_bounded::<D, MAX_LIST_ENTRIES>(d)
     }
 }
 
 /// Reads a bounded list, refusing it as soon as it runs past the bound.
-struct EntriesVisitor<T>(PhantomData<T>);
+struct EntriesVisitor<T, const LIMIT: usize>(PhantomData<T>);
 
-impl<'de, T: Deserialize<'de>> Visitor<'de> for EntriesVisitor<T> {
+impl<'de, T: Deserialize<'de>, const LIMIT: usize> Visitor<'de> for EntriesVisitor<T, LIMIT> {
     type Value = EntryList<T>;
 
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "a list of 1..={MAX_LIST_ENTRIES} entries")
+        write!(f, "a list of 1..={LIMIT} entries")
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
         let mut entries = Vec::new();
         while let Some(entry) = seq.next_element()? {
-            if entries.len() == MAX_LIST_ENTRIES {
-                return Err(de::Error::custom(ListSizeOutOfRange(
-                    MAX_LIST_ENTRIES.saturating_add(1),
-                )));
+            if entries.len() == LIMIT {
+                return Err(de::Error::invalid_length(LIMIT.saturating_add(1), &self));
             }
             entries.push(entry);
         }

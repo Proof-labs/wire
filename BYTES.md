@@ -100,7 +100,7 @@ spelling derives from (`PlaceOrders`; JSON type `placeOrders`).
 | 0x3A | `RecordWithdrawalSettlement`        | shipped  |
 | 0x3B | `RecordExcludedWithdrawalRefund`    | allocated |
 | 0x3C | `RecordWithdrawalAdmission`         | finalized funded admission certificate |
-| 0x3D | `RequestFundedWithdrawal`           | owner debit with finalized Clock evidence; the engine refuses it with code 146 while funded dispatch is unavailable |
+| 0x3D | `RequestFundedWithdrawal`           | owner debit with finalized Clock evidence and up to four Clock shares; the engine refuses it with code 146 while funded dispatch is unavailable |
 | ...  | up to 0xFF                         | —        |
 
 A Clock observation used for a funded debit is signed over

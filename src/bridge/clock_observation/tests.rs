@@ -54,6 +54,111 @@ fn withdrawal_signing_bytes_match_the_golden_vector() {
     assert_eq!(signed.as_slice(), golden);
 }
 
+#[cfg(feature = "full")]
+mod withdrawal_payloads {
+    use super::*;
+    use crate::codec::{decode_tx, sign_and_encode_payload, Action, ActionType};
+    use crate::order_lists::EntryList;
+    use crate::types::{
+        AdminAction, AdminActionType, ExecError, MicroUsdc, OperatorKey, OwnerAddress,
+        SolanaPubkey, WithdrawalPolicy,
+    };
+    use core::num::NonZeroU64;
+    use ed25519_dalek::SigningKey;
+
+    fn request() -> RequestFundedWithdrawal {
+        let shares = (1..=4)
+            .map(|index| WithdrawalClockShare {
+                signer: OperatorKey::new([index; 32]),
+                signature: OperatorSignature::new([index + 4; 64]),
+            })
+            .collect::<Vec<_>>();
+        RequestFundedWithdrawal {
+            owner: OwnerAddress::new([0xa0; 20]),
+            amount: MicroUsdc::new(1_234_567),
+            destination: SolanaPubkey::new(run(0xa0)),
+            observation: observation(),
+            shares: EntryList::try_from(shares).expect("four shares fit the request"),
+        }
+    }
+
+    fn decode_request(payload: &[u8]) -> Result<Action, ExecError> {
+        let envelope = sign_and_encode_payload(
+            &[1; 32],
+            ActionType::RequestFundedWithdrawal as u8,
+            payload,
+            1,
+            &SigningKey::from_bytes(&[7; 32]),
+        )?;
+        Ok(decode_tx(&envelope)?.action)
+    }
+
+    // To regenerate a vector after a deliberate wire change, rerun its test
+    // and copy the encoded hex (the assertion's left operand).
+    #[test]
+    fn funded_request_payload_matches_the_frozen_vector() {
+        let request = request();
+        let payload = rmp_serde::to_vec(&request).expect("funded request encodes");
+        assert_eq!(
+            hex::encode(&payload),
+            include_str!("../../../vectors/request_funded_withdrawal.hex").trim()
+        );
+        assert!(matches!(
+            decode_request(&payload).expect("four shares decode under the registered action"),
+            Action::RequestFundedWithdrawal(decoded) if decoded == request
+        ));
+    }
+
+    #[test]
+    fn funded_request_refuses_more_than_four_shares_at_decode() {
+        let mut request = request();
+        let mut shares = request.shares.as_slice().to_vec();
+        shares.push(WithdrawalClockShare {
+            signer: OperatorKey::new([9; 32]),
+            signature: OperatorSignature::new([10; 64]),
+        });
+        request.shares = EntryList::try_from(shares).expect("five shares fit the generic list");
+        let payload = rmp_serde::to_vec(&request).expect("the over-limit fixture encodes");
+        assert!(matches!(
+            decode_request(&payload),
+            Err(ExecError::DecodeError(_))
+        ));
+    }
+
+    #[test]
+    fn funded_policy_payload_matches_the_frozen_vector() {
+        let policy = AdminAction::SetFundedWithdrawalPolicy(SetFundedWithdrawalPolicy {
+            deployment: DeploymentId::new(run(0x10)),
+            registry_epoch: RegistryEpoch::new(7),
+            program: SolanaPubkey::new(run(0x30)),
+            proof_genesis: GenesisFingerprint(run(0x50)),
+            solana_genesis: SolanaGenesisHash::new(run(0x70)),
+            bridge_minimum: MicroUsdc::new(1_000_000),
+            withdrawal: WithdrawalPolicy {
+                fee_micro_usdc: 2_000_000,
+                min_withdrawal_micro_usdc: 3_000_000,
+            },
+            max_age_seconds: 60,
+            max_future_skew_seconds: 5,
+            admission_budget_seconds: NonZeroU64::MIN.saturating_add(899),
+        });
+        let payload = rmp_serde::to_vec(&policy).expect("funded policy encodes");
+        assert_eq!(
+            hex::encode(&payload),
+            include_str!("../../../vectors/set_funded_withdrawal_policy.hex").trim()
+        );
+        let decoded: AdminAction = rmp_serde::from_slice(&payload).expect("funded policy decodes");
+        assert_eq!(
+            decoded.action_type(),
+            AdminActionType::SetFundedWithdrawalPolicy
+        );
+        assert_eq!(
+            rmp_serde::to_vec(&decoded).expect("funded policy re-encodes"),
+            payload
+        );
+    }
+}
+
 #[test]
 fn every_field_changes_the_signed_bytes() {
     let observation = observation();

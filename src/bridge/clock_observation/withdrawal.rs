@@ -1,6 +1,6 @@
 use core::num::NonZeroU64;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use super::ClockObservation;
 use crate::bridge::ids::{DeploymentId, GenesisFingerprint, SolanaGenesisHash};
@@ -28,7 +28,14 @@ pub struct RequestFundedWithdrawal {
     /// Clock reading shared by every signer.
     pub observation: ClockObservation,
     /// Signatures over the withdrawal-specific Clock message.
+    #[serde(deserialize_with = "deserialize_shares")]
     pub shares: EntryList<WithdrawalClockShare>,
+}
+
+fn deserialize_shares<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<EntryList<WithdrawalClockShare>, D::Error> {
+    EntryList::deserialize_bounded::<D, MAX_WITHDRAWAL_CLOCK_SHARES>(deserializer)
 }
 
 /// One operator's signature over the request's shared observation.
