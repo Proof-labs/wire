@@ -71,12 +71,13 @@ impl RecordExcludedWithdrawalRefund {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::OperatorSignature;
     use sha2::{Digest, Sha256};
 
-    #[test]
-    fn refund_vote_preimage_is_stable() -> Result<(), &'static str> {
-        let positive = |value| NonZeroU64::new(value).ok_or("zero fixture field");
-        let refund = RecordExcludedWithdrawalRefund {
+    /// Every field holds a different value, so a swapped field shows.
+    fn sample() -> RecordExcludedWithdrawalRefund {
+        let positive = NonZeroU64::MIN;
+        RecordExcludedWithdrawalRefund {
             exclusion: [4; WithdrawalExclusionEvidenceV1::ENCODED_LEN],
             assignment: ExcludedWithdrawalRefundAssignment {
                 program_id: SolanaPubkey::new([5; 32]),
@@ -86,19 +87,40 @@ mod tests {
                 owner: OwnerAddress::new([9; 20]),
                 request_commitment: [10; 32],
                 amount: MicroUsdc::new(11),
-                generation: positive(13)?,
+                generation: positive.saturating_add(12),
                 frozen_root: [14; 32],
-                frozen_height: positive(15)?,
-                freeze_slot: positive(16)?,
-                assignment_slot: positive(17)?,
+                frozen_height: positive.saturating_add(14),
+                freeze_slot: positive.saturating_add(15),
+                assignment_slot: positive.saturating_add(16),
                 assignment_bank_hash: SolanaBlockhash::new([18; 32]),
             },
             registry_epoch: RegistryEpoch::new(2),
             votes: Vec::new(),
-        };
+        }
+    }
+
+    #[test]
+    fn refund_vote_preimage_is_stable() {
+        let refund = sample();
         assert_eq!(
             hex::encode(Sha256::digest(refund.vote_message(&[1; 32], 3))),
             "d4b39a65db0690c37e288703a75f55f1cd19a265899eb75a3067985d5acf64a3"
+        );
+    }
+
+    /// Frozen payload bytes. Regenerate by printing the encoded payload on a
+    /// mismatch.
+    #[test]
+    fn excluded_refund_payload_bytes_are_frozen() -> Result<(), rmp_serde::encode::Error> {
+        let mut refund = sample();
+        refund.votes.push(WithdrawalSettlementSignature {
+            signed_at_ms: 19,
+            signature: OperatorSignature::new([20; 64]),
+        });
+        let payload = rmp_serde::to_vec(&refund)?;
+        assert_eq!(
+            hex::encode(&payload),
+            include_str!("../vectors/record_excluded_withdrawal_refund.hex").trim()
         );
         Ok(())
     }
