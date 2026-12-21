@@ -10,7 +10,9 @@ pub use deposit_journal::*;
 mod withdrawal_progress_auth;
 pub use withdrawal_progress_auth::*;
 
-use crate::bridge::{DebitHeight, DeploymentId, DepositTokenAccount, UnixSeconds};
+use crate::bridge::{
+    DebitHeight, DeploymentId, DepositTokenAccount, UnixSeconds, WithdrawalAuthorizationDigest,
+};
 use crate::market_settings::MarketSettingsSequence;
 use crate::types::{
     ClientTriggerGroupId, ClientTriggerId, EventId, FeeOverrideSeq, FundingRate, MarketId,
@@ -472,6 +474,21 @@ pub struct FundedPendingWithdrawalPage {
     pub next_cursor: Option<WithdrawalId>,
     pub policy: WithdrawalPolicy,
     pub paused: bool,
+}
+
+/// A funded debit with the authorization digest bound by a committed admission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FundedAdmittedWithdrawal {
+    pub debit: FundedPendingWithdrawal,
+    pub authorization_digest: WithdrawalAuthorizationDigest,
+}
+
+/// Pending funded withdrawals with a committed admission and no settlement.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FundedAdmittedWithdrawalPage {
+    pub rows: Vec<FundedAdmittedWithdrawal>,
+    /// Last scanned pending ID. Filtered pages may be empty and still advance.
+    pub next_cursor: Option<WithdrawalId>,
 }
 
 /// A Squads payout a Dead threshold cleared from a withdrawal's slot.
