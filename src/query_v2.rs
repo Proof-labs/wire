@@ -498,10 +498,7 @@ pub struct FundedWithdrawalContext {
     pub debit: FundedPendingWithdrawal,
     pub authorization_digest: Option<WithdrawalAuthorizationDigest>,
     pub registry: Option<OperatorRegistry>,
-    pub paused: bool,
-    /// Absent from older responses.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pause_state: Option<BridgePauseState>,
+    pub pause_state: BridgePauseState,
 }
 
 /// Bridge pause state at the commit witnessed by the withdrawal context.

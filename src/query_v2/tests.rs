@@ -304,6 +304,64 @@ fn unknown_state_tags_decode_as_unknown() {
     );
 }
 
+#[test]
+fn funded_withdrawal_context_requires_the_pause_state() {
+    let debit = FundedPendingWithdrawal {
+        withdrawal_id: WithdrawalId::new(7),
+        owner: Address([1; 20]),
+        destination_owner: SolanaAddress([2; 32]),
+        amount_micro_usdc: MicroUsdc::new(3),
+        fee_micro_usdc: MicroUsdc::new(1),
+        debit_height: DebitHeight::new(4).expect("a debit height is not zero"),
+        program_id: SolanaAddress([5; 32]),
+        deployment_id: DeploymentId::new([6; 32]),
+        request_deadline: UnixSeconds::new(8),
+    };
+
+    #[derive(Serialize)]
+    struct WithoutPauseState {
+        debit: FundedPendingWithdrawal,
+        authorization_digest: Option<WithdrawalAuthorizationDigest>,
+        registry: Option<OperatorRegistry>,
+    }
+    let bytes = encode(&WithoutPauseState {
+        debit,
+        authorization_digest: None,
+        registry: None,
+    })
+    .expect("the context without a pause state encodes");
+    assert!(
+        decode::<FundedWithdrawalContext>(&bytes).is_err(),
+        "a context must name its pause state"
+    );
+
+    #[derive(Serialize)]
+    #[serde(tag = "state", rename_all = "snake_case")]
+    enum LaterPauseState {
+        Draining { until_ms: u64 },
+    }
+    #[derive(Serialize)]
+    struct LaterContext {
+        debit: FundedPendingWithdrawal,
+        authorization_digest: Option<WithdrawalAuthorizationDigest>,
+        registry: Option<OperatorRegistry>,
+        pause_state: LaterPauseState,
+    }
+    let bytes = encode(&LaterContext {
+        debit,
+        authorization_digest: None,
+        registry: None,
+        pause_state: LaterPauseState::Draining { until_ms: 9 },
+    })
+    .expect("the later context encodes");
+    assert_eq!(
+        decode::<FundedWithdrawalContext>(&bytes)
+            .expect("a later pause state decodes")
+            .pause_state,
+        BridgePauseState::Unknown
+    );
+}
+
 fn market() -> Market {
     Market {
         market: 42,
