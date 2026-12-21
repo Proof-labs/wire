@@ -3003,6 +3003,9 @@ pub use crate::withdrawal_admission::{
     AdmissionSlot, RecordWithdrawalAdmission, WithdrawalAdmissionRefusal,
     WithdrawalAdmissionSignature,
 };
+pub use crate::withdrawal_refund::{
+    ExcludedWithdrawalRefundAssignment, RecordExcludedWithdrawalRefund,
+};
 pub use crate::withdrawal_settlement::{
     RecordWithdrawalSettlement, WithdrawalSettlementRefusal, WithdrawalSettlementSignature,
 };

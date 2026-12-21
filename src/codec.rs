@@ -211,6 +211,7 @@ define_actions! {
     AmendOrders => 56,           // 0x38 — amend one or more resting orders
     RegisterKey => 57,           // 0x39 — register a public key under its address
     RecordWithdrawalSettlement => 58, // 0x3A — finalized funded settlement vote
+    RecordExcludedWithdrawalRefund => 59, // 0x3B — finalized excluded withdrawal refund
     RecordWithdrawalAdmission => 60, // 0x3C — finalized funded admission certificate
 }
 
@@ -292,6 +293,7 @@ pub const fn action_block_phase(action_type: ActionType) -> BlockPhase {
         | ActionType::RecordWithdrawalPayout
         | ActionType::RecordWithdrawalAdmission
         | ActionType::RecordWithdrawalSettlement
+        | ActionType::RecordExcludedWithdrawalRefund
         | ActionType::VoteWithdrawalPaid
         | ActionType::VoteDeposit
         | ActionType::VotePauseBridge
@@ -1224,6 +1226,7 @@ impl Action {
             | Self::RecordWithdrawalPayout(_)
             | Self::RecordWithdrawalAdmission(_)
             | Self::RecordWithdrawalSettlement(_)
+            | Self::RecordExcludedWithdrawalRefund(_)
             | Self::VoteDeposit(_)
             | Self::VoteDepositV2(_)
             | Self::VotePauseBridge(_)
@@ -4320,6 +4323,10 @@ mod tests {
             ),
             (
                 ActionType::RecordWithdrawalSettlement,
+                BlockPhase::PriceCreditPrefix,
+            ),
+            (
+                ActionType::RecordExcludedWithdrawalRefund,
                 BlockPhase::PriceCreditPrefix,
             ),
             (

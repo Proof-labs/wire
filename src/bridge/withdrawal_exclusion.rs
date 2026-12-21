@@ -33,8 +33,8 @@
 //! All integers are little-endian. The evidence digest is SHA-256 of all
 //! 120 bytes. The request commitment binds the deadline and identity, so the
 //! evidence does not repeat them. Unlike Paid and Cancelled evidence, it
-//! cannot name an admitted authorization digest. No Proof action accepts
-//! these bytes.
+//! cannot name an admitted authorization digest. A refund submission pairs
+//! these bytes with a current Proof quorum's finalized assignment observation.
 //!
 //! [pre-admission exclusion]: https://github.com/Proof-labs/ProofOfBrain/blob/HEAD/delivery/epics/bridge-hot-sweep-and-withdrawals.md#pre-admission-deadline
 
