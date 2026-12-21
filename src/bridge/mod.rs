@@ -17,7 +17,7 @@
     allow(clippy::expect_used, clippy::panic, clippy::indexing_slicing)
 )]
 
-#[cfg(feature = "bridge")]
+#[cfg(any(feature = "bridge", feature = "full"))]
 pub mod clock_observation;
 #[cfg(feature = "bridge")]
 pub mod deposit_sweep;
