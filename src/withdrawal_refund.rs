@@ -44,28 +44,29 @@ impl RecordExcludedWithdrawalRefund {
     pub fn vote_message(&self, chain_id: &[u8; 32], signed_at_ms: u64) -> Vec<u8> {
         let mut message = b"Proof/excluded-withdrawal-refund/v1\0".to_vec();
         message.extend_from_slice(chain_id);
-        message.extend(self.registry_epoch.to_u64().to_be_bytes());
-        message.extend(signed_at_ms.to_be_bytes());
+        message.extend(self.registry_epoch.to_u64().to_le_bytes());
+        message.extend(signed_at_ms.to_le_bytes());
         message.extend(self.observation_bytes());
         message
     }
 
-    /// The custody observation is independent of the Proof voting epoch and time.
+    /// The canonical exclusion bytes followed by the assignment, with
+    /// fixed-width little-endian integers.
     pub fn observation_bytes(&self) -> Vec<u8> {
         let mut message = self.exclusion.to_vec();
         let assignment = &self.assignment;
         message.extend_from_slice(assignment.program_id.as_bytes());
         message.extend_from_slice(assignment.deployment.as_bytes());
         message.extend_from_slice(assignment.account.as_bytes());
-        message.extend(assignment.withdrawal.to_u64().to_be_bytes());
+        message.extend(assignment.withdrawal.to_u64().to_le_bytes());
         message.extend_from_slice(assignment.owner.as_bytes());
         message.extend_from_slice(assignment.request_commitment.as_bytes());
-        message.extend(assignment.amount.to_micro().to_be_bytes());
-        message.extend(assignment.generation.get().to_be_bytes());
+        message.extend(assignment.amount.to_micro().to_le_bytes());
+        message.extend(assignment.generation.get().to_le_bytes());
         message.extend(assignment.frozen_root);
-        message.extend(assignment.frozen_height.get().to_be_bytes());
-        message.extend(assignment.freeze_slot.to_u64().to_be_bytes());
-        message.extend(assignment.assignment_slot.to_u64().to_be_bytes());
+        message.extend(assignment.frozen_height.get().to_le_bytes());
+        message.extend(assignment.freeze_slot.to_u64().to_le_bytes());
+        message.extend(assignment.assignment_slot.to_u64().to_le_bytes());
         message.extend_from_slice(assignment.assignment_bank_hash.as_bytes());
         message
     }
@@ -103,11 +104,16 @@ mod tests {
     }
 
     #[test]
-    fn refund_vote_preimage_is_stable() -> Result<(), &'static str> {
+    fn refund_vote_and_observation_preimages_are_little_endian() -> Result<(), &'static str> {
         let refund = sample()?;
+        // Hash the fixture's fields in wire order, with integers packed as LE u64.
         assert_eq!(
             hex::encode(Sha256::digest(refund.vote_message(&[1; 32], 3))),
-            "d4b39a65db0690c37e288703a75f55f1cd19a265899eb75a3067985d5acf64a3"
+            "e3d941b52988a5b431ca287bbde92f06de633569049ee8ad3e6cb8daeb204f93"
+        );
+        assert_eq!(
+            hex::encode(Sha256::digest(refund.observation_bytes())),
+            "2126bac497b34edbf37d2cee626f2c1089d6acf39b4f9fb01b5893c8d7db7496"
         );
         Ok(())
     }
