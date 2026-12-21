@@ -1,5 +1,53 @@
 use super::*;
 use serde_json::to_value;
+
+#[test]
+fn withdrawal_progress_accepts_the_previous_map_without_a_deadline() {
+    #[derive(Serialize, Deserialize)]
+    struct PreviousProgress {
+        withdrawal_id: WithdrawalId,
+        owner: Address,
+        request_height: crate::query::FinalizedHeight,
+        net_amount: MicroUsdc,
+        status: WithdrawalStatus,
+        milestone: PreviousMilestone,
+    }
+
+    #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum PreviousMilestone {
+        Unavailable,
+        #[serde(other)]
+        Unknown,
+    }
+
+    let previous = PreviousProgress {
+        withdrawal_id: WithdrawalId::new(9_007_199_254_740_993),
+        owner: Address([7; 20]),
+        request_height: crate::query::FinalizedHeight(42),
+        net_amount: MicroUsdc::new(2_000_000),
+        status: WithdrawalStatus::Pending,
+        milestone: PreviousMilestone::Unavailable,
+    };
+    let bytes = encode(&previous).expect("the previous progress map encodes");
+    let mut view: WithdrawalProgress = decode(&bytes).expect("the previous map still decodes");
+    assert_eq!(view.withdrawal_id, previous.withdrawal_id);
+    assert_eq!(view.milestone, WithdrawalMilestone::Unavailable);
+    assert_eq!(view.request_deadline, None);
+
+    view.milestone = WithdrawalMilestone::AwaitingAdmission;
+    view.request_deadline = Some(UnixSeconds::new(1_800_000_000));
+    let bytes = encode(&view).expect("the awaiting-admission map encodes");
+    let read_by_old_client: PreviousProgress =
+        decode(&bytes).expect("the previous reader skips the new milestone and deadline");
+    assert_eq!(read_by_old_client.withdrawal_id, previous.withdrawal_id);
+    assert_eq!(read_by_old_client.milestone, PreviousMilestone::Unknown);
+    assert_eq!(
+        to_value(view).expect("view serializes")["milestone"],
+        "awaiting_admission"
+    );
+}
+
 #[test]
 fn insurance_fund_views_preserve_exact_amounts_and_unavailable_values() {
     let ledger = InsuranceFundLedger {

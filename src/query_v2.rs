@@ -347,12 +347,16 @@ pub struct WithdrawalProgress {
     pub net_amount: crate::bridge::MicroUsdc,
     pub status: WithdrawalStatus,
     pub milestone: WithdrawalMilestone,
+    /// The immutable Solana admission deadline while Proof awaits committed admission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_deadline: Option<UnixSeconds>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WithdrawalMilestone {
     Unavailable,
+    AwaitingAdmission,
     Queued,
     Paid,
     RefundPending,
