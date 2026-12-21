@@ -67,10 +67,10 @@ mod withdrawal_payloads {
     use ed25519_dalek::SigningKey;
 
     fn request() -> RequestFundedWithdrawal {
-        let shares = (1..=4)
+        let shares = (1_u8..=4)
             .map(|index| WithdrawalClockShare {
                 signer: OperatorKey::new([index; 32]),
-                signature: OperatorSignature::new([index + 4; 64]),
+                signature: OperatorSignature::new([index.saturating_add(4); 64]),
             })
             .collect::<Vec<_>>();
         RequestFundedWithdrawal {
