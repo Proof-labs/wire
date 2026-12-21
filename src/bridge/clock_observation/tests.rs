@@ -43,6 +43,17 @@ fn canonical_bytes_match_the_golden_vector() {
     assert_eq!(observation().encode().as_slice(), golden);
 }
 
+/// The bytes an operator signs for a funded debit: its own domain, then the
+/// Proof genesis fingerprint, then the observation.
+#[test]
+fn withdrawal_signing_bytes_match_the_golden_vector() {
+    let mut golden = b"bridge.withdrawal-clock.v1\0\0\0\0\0\0".to_vec();
+    golden.extend_from_slice(&run(0xa0));
+    golden.extend(hex::decode(GOLDEN_HEX).expect("golden wire bytes are valid hex"));
+    let signed = observation().withdrawal_signing_bytes(GenesisFingerprint(run(0xa0)));
+    assert_eq!(signed.as_slice(), golden);
+}
+
 #[test]
 fn every_field_changes_the_signed_bytes() {
     let observation = observation();

@@ -41,7 +41,8 @@ pub struct WithdrawalClockShare {
     pub signature: OperatorSignature,
 }
 
-/// Policy installed by Proof governance while the bridge is paused.
+/// Funded withdrawal policy carried by a governance proposal. The engine refuses
+/// the action while funded dispatch is unavailable.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetFundedWithdrawalPolicy {
