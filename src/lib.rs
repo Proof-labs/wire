@@ -10,6 +10,9 @@
 //! concerns (state store, matching, liquidation, bridge-receipt verification)
 //! stay in `exchange-core`.
 
+#[cfg(all(test, feature = "bridge", feature = "full"))]
+extern crate self as proof_wire;
+
 #[cfg(feature = "full")]
 pub mod abci_event;
 #[cfg(any(feature = "bridge", feature = "full"))]

@@ -2,6 +2,12 @@ use crate::keys::{KeyError, KeySignature};
 use crate::types::*;
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize, Serializer};
 
+#[cfg(all(test, feature = "bridge"))]
+mod funded_withdrawal_fixture;
+#[cfg(all(test, feature = "bridge"))]
+#[path = "codec/funded_withdrawal_fixture/tests.rs"]
+mod funded_withdrawal_fixture_tests;
+
 /// Structured output of encoding an action payload for the wire.
 struct EncodedAction {
     action_type: u8,
