@@ -123,4 +123,43 @@ mod tests {
             Err(WithdrawalProgressAuthError::OutsideSigningWindow),
         );
     }
+
+    #[test]
+    fn an_owner_key_signs_the_documented_bytes() {
+        let signer = SigningKey::from_bytes(&[7; 32]);
+        let pubkey = signer.verifying_key().to_bytes();
+        let owner = OwnerAddress::new(pubkey_to_owner(&pubkey));
+        let chain_id = [42; 32];
+        let signed_at_ms = 1_800_000_000_000;
+        let scope = WithdrawalProgressScope {
+            owner,
+            withdrawal_id: WithdrawalId::new(0x0102),
+            signed_at_ms,
+        };
+
+        // The order every external signer reproduces, spelled out by hand.
+        let mut message = b"ProofExchange-withdrawal-progress-v1".to_vec();
+        message.extend_from_slice(&[42; 32]);
+        message.extend_from_slice(owner.as_bytes());
+        message.extend_from_slice(&[0, 0, 0, 0, 0, 0, 1, 2]);
+        message.extend_from_slice(&[0, 0, 0x01, 0xa3, 0x18, 0x5c, 0x50, 0]);
+        assert_eq!(scope.signing_message(&chain_id), message);
+
+        let signature = signer.sign(&message).to_bytes();
+        let verify =
+            |chain_id: &[u8; 32], now_ms| scope.verify(chain_id, now_ms, &pubkey, &signature, None);
+        for now_ms in [signed_at_ms - MAX_AGE_MS, signed_at_ms + MAX_AGE_MS] {
+            assert_eq!(verify(&chain_id, now_ms), Ok(()));
+        }
+        for now_ms in [signed_at_ms - MAX_AGE_MS - 1, signed_at_ms + MAX_AGE_MS + 1] {
+            assert_eq!(
+                verify(&chain_id, now_ms),
+                Err(WithdrawalProgressAuthError::OutsideSigningWindow)
+            );
+        }
+        assert_eq!(
+            verify(&crate::crypto::UNBOUND_CHAIN_ID, signed_at_ms),
+            Err(WithdrawalProgressAuthError::UnboundChain)
+        );
+    }
 }
