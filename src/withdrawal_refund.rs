@@ -2,9 +2,12 @@ use serde::{Deserialize, Serialize};
 use std::num::NonZeroU64;
 
 use crate::bridge::ids::SolanaBlockhash;
-use crate::bridge::{DeploymentId, SolanaPubkey, WithdrawalExclusionEvidenceV1};
+use crate::bridge::{
+    DeploymentId, Slot, SolanaPubkey, WithdrawalExclusionEvidenceV1, WithdrawalRequestCommitment,
+};
 use crate::types::{
-    MicroUsdc, OwnerAddress, RegistryEpoch, WithdrawalId, WithdrawalSettlementSignature,
+    BlockHeight, MicroUsdc, OwnerAddress, RegistryEpoch, WithdrawalId,
+    WithdrawalSettlementSignature,
 };
 
 /// Current Proof operators attest to one finalized Bridge assignment.
@@ -26,13 +29,13 @@ pub struct ExcludedWithdrawalRefundAssignment {
     pub account: SolanaPubkey,
     pub withdrawal: WithdrawalId,
     pub owner: OwnerAddress,
-    pub request_commitment: [u8; 32],
+    pub request_commitment: WithdrawalRequestCommitment,
     pub amount: MicroUsdc,
     pub generation: NonZeroU64,
     pub frozen_root: [u8; 32],
-    pub frozen_height: NonZeroU64,
-    pub freeze_slot: NonZeroU64,
-    pub assignment_slot: NonZeroU64,
+    pub frozen_height: BlockHeight,
+    pub freeze_slot: Slot,
+    pub assignment_slot: Slot,
     pub assignment_bank_hash: SolanaBlockhash,
 }
 
@@ -56,13 +59,13 @@ impl RecordExcludedWithdrawalRefund {
         message.extend_from_slice(assignment.account.as_bytes());
         message.extend(assignment.withdrawal.to_u64().to_be_bytes());
         message.extend_from_slice(assignment.owner.as_bytes());
-        message.extend(assignment.request_commitment);
+        message.extend_from_slice(assignment.request_commitment.as_bytes());
         message.extend(assignment.amount.to_micro().to_be_bytes());
         message.extend(assignment.generation.get().to_be_bytes());
         message.extend(assignment.frozen_root);
         message.extend(assignment.frozen_height.get().to_be_bytes());
-        message.extend(assignment.freeze_slot.get().to_be_bytes());
-        message.extend(assignment.assignment_slot.get().to_be_bytes());
+        message.extend(assignment.freeze_slot.to_u64().to_be_bytes());
+        message.extend(assignment.assignment_slot.to_u64().to_be_bytes());
         message.extend_from_slice(assignment.assignment_bank_hash.as_bytes());
         message
     }
@@ -75,9 +78,9 @@ mod tests {
     use sha2::{Digest, Sha256};
 
     /// Every field holds a different value, so a swapped field shows.
-    fn sample() -> RecordExcludedWithdrawalRefund {
+    fn sample() -> Result<RecordExcludedWithdrawalRefund, &'static str> {
         let positive = NonZeroU64::MIN;
-        RecordExcludedWithdrawalRefund {
+        Ok(RecordExcludedWithdrawalRefund {
             exclusion: [4; WithdrawalExclusionEvidenceV1::ENCODED_LEN],
             assignment: ExcludedWithdrawalRefundAssignment {
                 program_id: SolanaPubkey::new([5; 32]),
@@ -85,39 +88,40 @@ mod tests {
                 account: SolanaPubkey::new([7; 32]),
                 withdrawal: WithdrawalId::new(8),
                 owner: OwnerAddress::new([9; 20]),
-                request_commitment: [10; 32],
+                request_commitment: WithdrawalRequestCommitment::new([10; 32]),
                 amount: MicroUsdc::new(11),
                 generation: positive.saturating_add(12),
                 frozen_root: [14; 32],
-                frozen_height: positive.saturating_add(14),
-                freeze_slot: positive.saturating_add(15),
-                assignment_slot: positive.saturating_add(16),
+                frozen_height: BlockHeight::new(15).ok_or("zero fixture height")?,
+                freeze_slot: Slot::new(16),
+                assignment_slot: Slot::new(17),
                 assignment_bank_hash: SolanaBlockhash::new([18; 32]),
             },
             registry_epoch: RegistryEpoch::new(2),
             votes: Vec::new(),
-        }
+        })
     }
 
     #[test]
-    fn refund_vote_preimage_is_stable() {
-        let refund = sample();
+    fn refund_vote_preimage_is_stable() -> Result<(), &'static str> {
+        let refund = sample()?;
         assert_eq!(
             hex::encode(Sha256::digest(refund.vote_message(&[1; 32], 3))),
             "d4b39a65db0690c37e288703a75f55f1cd19a265899eb75a3067985d5acf64a3"
         );
+        Ok(())
     }
 
     /// Frozen payload bytes. Regenerate by printing the encoded payload on a
     /// mismatch.
     #[test]
-    fn excluded_refund_payload_bytes_are_frozen() -> Result<(), rmp_serde::encode::Error> {
-        let mut refund = sample();
+    fn excluded_refund_payload_bytes_are_frozen() -> Result<(), &'static str> {
+        let mut refund = sample()?;
         refund.votes.push(WithdrawalSettlementSignature {
             signed_at_ms: 19,
             signature: OperatorSignature::new([20; 64]),
         });
-        let payload = rmp_serde::to_vec(&refund)?;
+        let payload = rmp_serde::to_vec(&refund).map_err(|_| "the refund payload encodes")?;
         assert_eq!(
             hex::encode(&payload),
             include_str!("../vectors/record_excluded_withdrawal_refund.hex").trim()

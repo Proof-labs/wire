@@ -97,7 +97,14 @@ impl WithdrawalRequestIdentity {
 
 /// SHA-256 commitment to the immutable request, not an attempt authorization.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct WithdrawalRequestCommitment([u8; 32]);
+#[cfg_attr(
+    feature = "full",
+    derive(serde::Serialize, serde::Deserialize),
+    serde(transparent)
+)]
+pub struct WithdrawalRequestCommitment(
+    #[cfg_attr(feature = "full", serde(with = "crate::wire_bytes"))] [u8; 32],
+);
 
 impl WithdrawalRequestCommitment {
     /// Wrap the commitment bytes read from a marker.

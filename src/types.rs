@@ -2318,16 +2318,20 @@ pub struct LiquidateAccounts {
     pub owners: Vec<[u8; 20]>,
 }
 
-/// The height of the block a proposer-injected action ([`LiquidateAccounts`],
-/// [`ExecuteTriggers`]) is proposed for. Its canonical envelope carries the
-/// height as `seq`, so the same batch in two blocks has two hashes. Never
-/// zero: chain heights start at one, and `seq = 0` is the unstamped form
-/// earlier protocol releases executed.
+/// A Proof block height. Never zero: chain heights start at one, and
+/// `seq = 0` is the unstamped form earlier protocol releases executed. For a
+/// proposer-injected action ([`LiquidateAccounts`], [`ExecuteTriggers`]) it is
+/// the height of the block the action is proposed for, and the canonical
+/// envelope carries it as `seq`, so the same batch in two blocks has two
+/// hashes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct BlockHeight(std::num::NonZeroU64);
 
 impl BlockHeight {
+    /// The height of the first block.
+    pub const MIN: Self = Self(std::num::NonZeroU64::MIN);
+
     /// `None` for zero, which is not a block height.
     pub const fn new(height: u64) -> Option<Self> {
         match std::num::NonZeroU64::new(height) {

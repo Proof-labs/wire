@@ -9,6 +9,8 @@ use borsh::{BorshDeserialize, BorshSerialize};
 /// value must not satisfy the other's check.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "bridge", derive(BorshSerialize, BorshDeserialize))]
+#[cfg_attr(feature = "full", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "full", serde(transparent))]
 pub struct Slot(u64);
 
 impl Slot {
