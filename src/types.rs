@@ -4054,6 +4054,23 @@ impl fmt::Display for ConversionFallbackReason {
     }
 }
 
+/// Cash movement recorded for a withdrawal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WithdrawalAccountingLeg {
+    Debit,
+    Refund,
+}
+
+impl fmt::Display for WithdrawalAccountingLeg {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Debit => "debit",
+            Self::Refund => "refund",
+        })
+    }
+}
+
 /// The [`Event`] variants that are no longer emitted, kept so stored history
 /// decodes.
 pub const RETIRED_EVENTS: [&str; 7] = [
@@ -5370,6 +5387,14 @@ pub enum Event {
     /// A `SetValidators` executed: these keys, at these powers, become the
     /// validator set two blocks after the next one.
     ValidatorsSet { validators: Vec<ValidatorPower> },
+    /// A withdrawal debit or refund of the net amount and its frozen fee.
+    WithdrawalAccounted {
+        owner: OwnerAddress,
+        withdrawal_id: WithdrawalId,
+        leg: WithdrawalAccountingLeg,
+        amount_micro_usdc: MicroUsdc,
+        fee_micro_usdc: MicroUsdc,
+    },
 }
 
 impl Event {
@@ -7568,6 +7593,37 @@ mod tests {
             expected.into_vec(),
             "an OwnerAddress field must write the bytes a raw byte-array field writes"
         );
+    }
+
+    #[test]
+    fn withdrawal_accounting_renders_owner_and_exact_amounts_for_both_legs() {
+        use crate::abci_event::AbciEventWriter;
+
+        let owner = OwnerAddress::new([0xA5; 20]);
+        let id = 9_007_199_254_740_993;
+        for (leg, label) in [
+            (WithdrawalAccountingLeg::Debit, "debit"),
+            (WithdrawalAccountingLeg::Refund, "refund"),
+        ] {
+            let mut actual = AbciEventWriter::new();
+            Event::WithdrawalAccounted {
+                owner,
+                withdrawal_id: WithdrawalId::new(id),
+                leg,
+                amount_micro_usdc: MicroUsdc::new(50_000),
+                fee_micro_usdc: MicroUsdc::new(1_000),
+            }
+            .encode_abci(&mut actual);
+
+            let mut expected = AbciEventWriter::new();
+            expected.begin_event("withdrawal_accounted", 5);
+            expected.write_attr_hex("owner", owner.as_bytes());
+            expected.write_attr_u64("withdrawal_id", id);
+            expected.write_attr("leg", label);
+            expected.write_attr_u64("amount_micro_usdc", 50_000);
+            expected.write_attr_u64("fee_micro_usdc", 1_000);
+            assert_eq!(actual.into_vec(), expected.into_vec());
+        }
     }
 
     /// The stale-seq refusal's log names both seqs as bare integers, as it
