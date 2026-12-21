@@ -35,6 +35,7 @@ pub enum WithdrawalSettlementRefusal {
     NotPending(WithdrawalId),
     MissingPendingMarker(WithdrawalId),
     DuplicateOperator(OperatorKey),
+    ConflictingEvidence(OperatorKey),
     RefundRequiresReconciliation(WithdrawalId),
 }
 
