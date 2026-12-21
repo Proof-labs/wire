@@ -3003,6 +3003,9 @@ pub use crate::withdrawal_admission::{
     AdmissionSlot, RecordWithdrawalAdmission, WithdrawalAdmissionRefusal,
     WithdrawalAdmissionSignature,
 };
+pub use crate::withdrawal_settlement::{
+    RecordWithdrawalSettlement, WithdrawalSettlementRefusal, WithdrawalSettlementSignature,
+};
 
 /// Why a bridge vote failed verification
 /// ([`ExecError::BridgeVoteInvalid`], code 146).
@@ -3031,6 +3034,8 @@ pub enum BridgeVoteRefusal {
     SignedTime(SignedTimeRefusal),
     /// A finalized admission certificate was refused.
     Admission(WithdrawalAdmissionRefusal),
+    /// A finalized withdrawal settlement certificate was refused.
+    Settlement(WithdrawalSettlementRefusal),
 }
 
 /// Why a bridge-operator message's `signed_at_ms` is refused. Every vote
@@ -3111,6 +3116,7 @@ impl fmt::Display for BridgeVoteRefusal {
             }
             Self::SignedTime(refusal) => write!(f, "vote {refusal}"),
             Self::Admission(refusal) => write!(f, "withdrawal admission: {refusal:?}"),
+            Self::Settlement(refusal) => write!(f, "withdrawal settlement: {refusal:?}"),
         }
     }
 }

@@ -48,3 +48,4 @@ pub mod types;
 pub mod wire_bytes;
 #[cfg(feature = "full")]
 mod withdrawal_admission;
+mod withdrawal_settlement;
