@@ -25,14 +25,15 @@ pub enum WithdrawalProgressAuthError {
 }
 
 impl WithdrawalProgressScope {
+    /// Build the preimage with fixed-width SCALE encoding for both `u64` fields.
     #[must_use]
     pub fn signing_message(self, chain_id: &[u8; 32]) -> Vec<u8> {
         let mut message = Vec::new();
         message.extend_from_slice(DOMAIN);
         message.extend_from_slice(chain_id);
         message.extend_from_slice(self.owner.as_bytes());
-        message.extend_from_slice(&self.withdrawal_id.to_u64().to_be_bytes());
-        message.extend_from_slice(&self.signed_at_ms.to_be_bytes());
+        message.extend_from_slice(&self.withdrawal_id.to_u64().to_le_bytes());
+        message.extend_from_slice(&self.signed_at_ms.to_le_bytes());
         message
     }
 
@@ -141,8 +142,8 @@ mod tests {
         let mut message = b"ProofExchange-withdrawal-progress-v1".to_vec();
         message.extend_from_slice(&[42; 32]);
         message.extend_from_slice(owner.as_bytes());
-        message.extend_from_slice(&[0, 0, 0, 0, 0, 0, 1, 2]);
-        message.extend_from_slice(&[0, 0, 0x01, 0xa3, 0x18, 0x5c, 0x50, 0]);
+        message.extend_from_slice(&[2, 1, 0, 0, 0, 0, 0, 0]);
+        message.extend_from_slice(&[0, 0x50, 0x5c, 0x18, 0xa3, 0x01, 0, 0]);
         assert_eq!(scope.signing_message(&chain_id), message);
 
         let signature = signer.sign(&message).to_bytes();
