@@ -10,6 +10,7 @@ pub use deposit_journal::*;
 mod withdrawal_progress_auth;
 pub use withdrawal_progress_auth::*;
 
+use crate::bridge::ids::{ProofChainId, SolanaGenesisHash};
 use crate::bridge::{
     DebitHeight, DeploymentId, DepositTokenAccount, UnixSeconds, WithdrawalAuthorizationDigest,
 };
@@ -497,6 +498,17 @@ pub struct FundedWithdrawalContext {
     pub debit: FundedPendingWithdrawal,
     pub authorization_digest: Option<WithdrawalAuthorizationDigest>,
     pub registry: Option<OperatorRegistry>,
+    pub paused: bool,
+}
+
+/// Governed Clock signing inputs before a debit. Read with a committed-state witness.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FundedWithdrawalClockContext {
+    pub proof_chain_id: ProofChainId,
+    pub proof_genesis: GenesisFingerprint,
+    pub solana_genesis: SolanaGenesisHash,
+    pub program_id: SolanaAddress,
+    pub registry: OperatorRegistry,
     pub paused: bool,
 }
 
