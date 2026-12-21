@@ -7,7 +7,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 mod deposit_journal;
 pub use deposit_journal::*;
 
-use crate::bridge::DepositTokenAccount;
+use crate::bridge::{DebitHeight, DeploymentId, DepositTokenAccount, UnixSeconds};
 use crate::market_settings::MarketSettingsSequence;
 use crate::types::{
     ClientTriggerGroupId, ClientTriggerId, EventId, FeeOverrideSeq, FundingRate, MarketId,
@@ -417,6 +417,31 @@ pub struct PendingWithdrawal {
     /// Payouts a Dead threshold cleared; members still vote Paid on one that executed.
     #[serde(default)]
     pub cleared_payouts: Vec<ClearedPayout>,
+}
+
+/// Immutable inputs for a funded Hot withdrawal. Admission adds the attempt by
+/// reading the finalized bridge deployment and its active authority.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FundedPendingWithdrawal {
+    pub withdrawal_id: WithdrawalId,
+    pub owner: Address,
+    pub destination_owner: SolanaAddress,
+    pub amount_micro_usdc: MicroUsdc,
+    pub fee_micro_usdc: MicroUsdc,
+    pub debit_height: DebitHeight,
+    pub program_id: SolanaAddress,
+    pub deployment_id: DeploymentId,
+    pub request_deadline: UnixSeconds,
+}
+
+/// A bounded scan of pending withdrawals, filtered to committed funded routes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FundedPendingWithdrawalPage {
+    pub rows: Vec<FundedPendingWithdrawal>,
+    /// Last scanned ID if more keys may remain, even when this page has no rows.
+    pub next_cursor: Option<WithdrawalId>,
+    pub policy: WithdrawalPolicy,
+    pub paused: bool,
 }
 
 /// A Squads payout a Dead threshold cleared from a withdrawal's slot.

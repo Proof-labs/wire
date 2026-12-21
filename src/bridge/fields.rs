@@ -26,7 +26,8 @@ impl Slot {
 }
 
 /// Proof block height at which the withdrawal debit was committed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
 pub struct DebitHeight(NonZeroU64);
 
 impl DebitHeight {
@@ -47,7 +48,10 @@ impl DebitHeight {
 }
 
 /// A Solana `Clock.unix_timestamp`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(transparent)]
 #[cfg_attr(feature = "bridge", derive(BorshSerialize, BorshDeserialize))]
 #[cfg_attr(feature = "full", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "full", serde(transparent))]
