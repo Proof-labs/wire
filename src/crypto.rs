@@ -161,11 +161,24 @@ pub fn verify_registered(
     seq: u64,
     payload: &[u8],
 ) -> Result<(), ExecError> {
+    let msg = registered_signing_message(chain_id, action_type, seq, &key.address(), payload);
+    verify_key_signature(key, signature, &msg)
+}
+
+/// Verify a detached signature using a scheme-tagged key.
+///
+/// The caller supplies the preimage and is responsible for domain separation,
+/// scope and, when required, checking that the key is registered.
+#[cfg(feature = "ml-dsa")]
+pub fn verify_key_signature(
+    key: &crate::keys::PublicKey,
+    signature: &crate::keys::KeySignature,
+    message: &[u8],
+) -> Result<(), ExecError> {
     use crate::keys::Scheme;
     if signature.scheme() != key.scheme() {
         return Err(ExecError::InvalidSignature);
     }
-    let msg = registered_signing_message(chain_id, action_type, seq, &key.address(), payload);
     match key.scheme() {
         Scheme::Ed25519 => {
             let public: [u8; 32] = key
@@ -176,15 +189,13 @@ pub fn verify_registered(
                 .as_bytes()
                 .try_into()
                 .map_err(|_| ExecError::InvalidSignature)?;
-            VerifyingKey::from_bytes(&public)
-                .and_then(|public| public.verify_strict(&msg, &Signature::from_bytes(&signature)))
-                .map_err(|_| ExecError::InvalidSignature)
+            verify_ed25519_signature(&public, &signature, message)
         }
         Scheme::MlDsa65 => aws_lc_rs::signature::UnparsedPublicKey::new(
             &aws_lc_rs::signature::ML_DSA_65,
             key.as_bytes(),
         )
-        .verify(&msg, signature.as_bytes())
+        .verify(message, signature.as_bytes())
         .map_err(|_| ExecError::InvalidSignature),
     }
 }
@@ -201,15 +212,19 @@ pub fn verify_signature(
     seq: u64,
     payload: &[u8],
 ) -> Result<(), ExecError> {
+    let msg = signing_message(chain_id, action_type, seq, payload);
+    verify_ed25519_signature(pubkey, signature, &msg)
+}
+
+pub(crate) fn verify_ed25519_signature(
+    pubkey: &[u8; 32],
+    signature: &[u8; 64],
+    message: &[u8],
+) -> Result<(), ExecError> {
     let verifying_key =
         VerifyingKey::from_bytes(pubkey).map_err(|_| ExecError::InvalidSignature)?;
-
-    let sig = Signature::from_bytes(signature);
-
-    let msg = signing_message(chain_id, action_type, seq, payload);
-
     verifying_key
-        .verify_strict(&msg, &sig)
+        .verify_strict(message, &Signature::from_bytes(signature))
         .map_err(|_| ExecError::InvalidSignature)
 }
 

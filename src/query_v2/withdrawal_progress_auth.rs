@@ -1,8 +1,8 @@
 use core::num::NonZeroU32;
 
-use ed25519_dalek::{Signature, VerifyingKey};
-
-use crate::crypto::{derive_sub_account, pubkey_to_owner};
+use crate::crypto::{derive_sub_account, pubkey_to_owner, verify_ed25519_signature};
+#[cfg(feature = "ml-dsa")]
+use crate::keys::{KeySignature, PublicKey};
 use crate::types::{OwnerAddress, WithdrawalId};
 
 const DOMAIN: &[u8] = b"ProofExchange-withdrawal-progress-v1";
@@ -51,24 +51,49 @@ impl WithdrawalProgressScope {
     ) -> Result<(), WithdrawalProgressAuthError> {
         use WithdrawalProgressAuthError as Error;
 
-        if chain_id == &crate::crypto::UNBOUND_CHAIN_ID {
-            return Err(Error::UnboundChain);
-        }
-        if self.signed_at_ms.abs_diff(now_ms) > MAX_AGE_MS {
-            return Err(Error::OutsideSigningWindow);
-        }
+        self.check_signing_window(chain_id, now_ms)?;
         let master = OwnerAddress::new(pubkey_to_owner(pubkey));
         let signer_owner =
             sub_account_id.map_or(master, |id| derive_sub_account(&master, id.get()));
         if signer_owner != self.owner {
             return Err(Error::WrongOwner);
         }
-        let key = VerifyingKey::from_bytes(pubkey).map_err(|_| Error::InvalidSignature)?;
-        key.verify_strict(
-            &self.signing_message(chain_id),
-            &Signature::from_bytes(signature),
-        )
-        .map_err(|_| Error::InvalidSignature)
+        verify_ed25519_signature(pubkey, signature, &self.signing_message(chain_id))
+            .map_err(|_| Error::InvalidSignature)
+    }
+
+    /// Verify a proof for the exact owner using its key from the chain registry.
+    /// The caller must obtain `key` from the registry on `chain_id`.
+    #[cfg(feature = "ml-dsa")]
+    pub fn verify_registered(
+        self,
+        chain_id: &[u8; 32],
+        now_ms: u64,
+        key: &PublicKey,
+        signature: &KeySignature,
+    ) -> Result<(), WithdrawalProgressAuthError> {
+        use WithdrawalProgressAuthError as Error;
+
+        self.check_signing_window(chain_id, now_ms)?;
+        if key.address() != self.owner {
+            return Err(Error::WrongOwner);
+        }
+        crate::crypto::verify_key_signature(key, signature, &self.signing_message(chain_id))
+            .map_err(|_| Error::InvalidSignature)
+    }
+
+    fn check_signing_window(
+        self,
+        chain_id: &[u8; 32],
+        now_ms: u64,
+    ) -> Result<(), WithdrawalProgressAuthError> {
+        if chain_id == &crate::crypto::UNBOUND_CHAIN_ID {
+            return Err(WithdrawalProgressAuthError::UnboundChain);
+        }
+        if self.signed_at_ms.abs_diff(now_ms) > MAX_AGE_MS {
+            return Err(WithdrawalProgressAuthError::OutsideSigningWindow);
+        }
+        Ok(())
     }
 }
 
@@ -162,5 +187,70 @@ mod tests {
             verify(&crate::crypto::UNBOUND_CHAIN_ID, signed_at_ms),
             Err(WithdrawalProgressAuthError::UnboundChain)
         );
+    }
+
+    #[cfg(feature = "ml-dsa")]
+    #[test]
+    #[allow(clippy::expect_used)]
+    fn registered_keys_prove_the_exact_owner_and_scope() {
+        use crate::keys::Scheme;
+        use aws_lc_rs::signature::{KeyPair, PqdsaKeyPair, ML_DSA_65_SIGNING};
+        use WithdrawalProgressAuthError as Error;
+
+        let ed = SigningKey::from_bytes(&[7; 32]);
+        let ed_pubkey = ed.verifying_key().to_bytes();
+        let ed_key =
+            PublicKey::new(Scheme::Ed25519, ed_pubkey.to_vec()).expect("Ed25519 key length");
+        let ml = PqdsaKeyPair::generate(&ML_DSA_65_SIGNING).expect("ML-DSA-65 key generation");
+        let ml_key = PublicKey::new(Scheme::MlDsa65, ml.public_key().as_ref().to_vec())
+            .expect("ML-DSA-65 key length");
+        let chain_id = [42; 32];
+        let signed_at_ms = 1_800_000_000_000;
+        for key in [&ed_key, &ml_key] {
+            let scope = WithdrawalProgressScope {
+                owner: key.address(),
+                withdrawal_id: WithdrawalId::new(0x0102),
+                signed_at_ms,
+            };
+            let message = scope.signing_message(&chain_id);
+            let bytes = match key.scheme() {
+                Scheme::Ed25519 => ed.sign(&message).to_bytes().to_vec(),
+                Scheme::MlDsa65 => {
+                    let mut bytes = vec![0; ML_DSA_65_SIGNING.signature_len()];
+                    let len = ml.sign(&message, &mut bytes).expect("ML-DSA-65 signs");
+                    bytes.truncate(len);
+                    bytes
+                }
+            };
+            let signature = KeySignature::new(key.scheme(), bytes).expect("signature length");
+            assert_eq!(
+                scope.verify_registered(&chain_id, signed_at_ms, key, &signature),
+                Ok(())
+            );
+            let legacy_owner_scope = WithdrawalProgressScope {
+                owner: OwnerAddress::new(pubkey_to_owner(&ed_pubkey)),
+                ..scope
+            };
+            assert_eq!(
+                legacy_owner_scope.verify_registered(&chain_id, signed_at_ms, key, &signature),
+                Err(Error::WrongOwner)
+            );
+            assert_eq!(
+                scope.verify_registered(&[43; 32], signed_at_ms, key, &signature),
+                Err(Error::InvalidSignature)
+            );
+            assert_eq!(
+                scope.verify_registered(&chain_id, signed_at_ms + MAX_AGE_MS + 1, key, &signature),
+                Err(Error::OutsideSigningWindow)
+            );
+            let adjacent = WithdrawalProgressScope {
+                withdrawal_id: WithdrawalId::new(0x0103),
+                ..scope
+            };
+            assert_eq!(
+                adjacent.verify_registered(&chain_id, signed_at_ms, key, &signature),
+                Err(Error::InvalidSignature)
+            );
+        }
     }
 }
