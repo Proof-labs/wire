@@ -1432,7 +1432,9 @@ pub enum AdminActionType {
     SetWithdrawalPolicy = 37,
     /// Replaces the validator set.
     SetValidators = 38,
-    /// Installs the funded debit policy and its authorized Clock registry.
+    /// Carries the funded debit policy and its authorized Clock registry. The
+    /// engine refuses proposals and execution for it while funded dispatch is
+    /// unavailable.
     SetFundedWithdrawalPolicy = 39,
 }
 
@@ -3054,8 +3056,6 @@ pub enum BridgeVoteRefusal {
     Admission(WithdrawalAdmissionRefusal),
     /// A finalized withdrawal settlement vote was refused.
     Settlement(WithdrawalSettlementRefusal),
-    /// The funded debit's Clock evidence did not authorize its deadline.
-    WithdrawalClock,
     /// The funded route has no usable policy for the current registry.
     FundedRouteUnavailable,
 }
@@ -3139,7 +3139,6 @@ impl fmt::Display for BridgeVoteRefusal {
             Self::SignedTime(refusal) => write!(f, "vote {refusal}"),
             Self::Admission(refusal) => write!(f, "withdrawal admission: {refusal:?}"),
             Self::Settlement(refusal) => write!(f, "withdrawal settlement: {refusal:?}"),
-            Self::WithdrawalClock => write!(f, "withdrawal Clock evidence was refused"),
             Self::FundedRouteUnavailable => write!(f, "funded withdrawal route is unavailable"),
         }
     }
