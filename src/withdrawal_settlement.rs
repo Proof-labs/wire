@@ -1,18 +1,16 @@
 use serde::{Deserialize, Serialize};
 
 use crate::bridge::FinalizedWithdrawalEvidenceV1;
-use crate::types::{
-    OperatorKey, OperatorSignature, RegistryEpoch, SignatureThreshold, WithdrawalId,
-};
+use crate::types::{OperatorKey, OperatorSignature, RegistryEpoch, WithdrawalId};
 
-/// Current Proof-registry signatures over one finalized withdrawal outcome.
+/// One current Proof-registry vote over a finalized withdrawal outcome.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RecordWithdrawalSettlement {
     #[serde(with = "serde_bytes")]
     pub evidence: [u8; FinalizedWithdrawalEvidenceV1::ENCODED_LEN],
     pub registry_epoch: RegistryEpoch,
-    pub signatures: Vec<WithdrawalSettlementSignature>,
+    pub vote: WithdrawalSettlementSignature,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,14 +34,6 @@ pub enum WithdrawalSettlementRefusal {
     },
     NotPending(WithdrawalId),
     MissingPendingMarker(WithdrawalId),
-    TooManySignatures {
-        submitted: usize,
-        roster: usize,
-    },
-    InsufficientQuorum {
-        distinct: u16,
-        threshold: SignatureThreshold,
-    },
     DuplicateOperator(OperatorKey),
     RefundRequiresReconciliation(WithdrawalId),
 }
@@ -62,10 +52,10 @@ mod tests {
         let command = RecordWithdrawalSettlement {
             evidence: [42; FinalizedWithdrawalEvidenceV1::ENCODED_LEN],
             registry_epoch: RegistryEpoch::new(7),
-            signatures: vec![WithdrawalSettlementSignature {
+            vote: WithdrawalSettlementSignature {
                 signed_at_ms: 8,
                 signature: OperatorSignature::new([3; 64]),
-            }],
+            },
         };
         let bytes = sign_and_encode_with_chain(
             &[1; 32],
@@ -77,7 +67,7 @@ mod tests {
         let decoded = decode_tx(&bytes)?;
         assert_eq!(
             hex::encode(Sha256::digest(decoded.auth.payload)),
-            "89255aa8665ee53ea354236d10f9ed245ddf310d77c6509cf1c0764868b90279"
+            "65aeadf172e79eedb9243747515b83b2fc3b8bfc5750e99e36ded66203e4ebc1"
         );
         assert!(matches!(
             decoded.action,

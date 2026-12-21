@@ -3034,7 +3034,7 @@ pub enum BridgeVoteRefusal {
     SignedTime(SignedTimeRefusal),
     /// A finalized admission certificate was refused.
     Admission(WithdrawalAdmissionRefusal),
-    /// A finalized withdrawal settlement certificate was refused.
+    /// A finalized withdrawal settlement vote was refused.
     Settlement(WithdrawalSettlementRefusal),
 }
 

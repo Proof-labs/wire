@@ -210,7 +210,7 @@ define_actions! {
     CancelClientOrders => 55,    // 0x37 — cancel one or more orders by client id
     AmendOrders => 56,           // 0x38 — amend one or more resting orders
     RegisterKey => 57,           // 0x39 — register a public key under its address
-    RecordWithdrawalSettlement => 58, // 0x3A — finalized funded settlement certificate
+    RecordWithdrawalSettlement => 58, // 0x3A — finalized funded settlement vote
     RecordWithdrawalAdmission => 60, // 0x3C — finalized funded admission certificate
 }
 

@@ -24,7 +24,7 @@ name = "proof-wire"
 # has a committed queue route. ExecError codes are unchanged and every
 # pre-existing message still decodes -> MINOR.
 # RecordWithdrawalSettlement (0x3A) carries canonical terminal evidence and
-# the current operator quorum's signatures. No existing action bytes change.
+# one current operator's signature. No released action bytes change.
 # FundedAdmittedWithdrawalPage exposes committed admission digests for
 # pending funded debits through a separate witnessed read -> MINOR.
 #
