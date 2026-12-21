@@ -499,7 +499,28 @@ pub struct FundedWithdrawalContext {
     pub authorization_digest: Option<WithdrawalAuthorizationDigest>,
     pub registry: Option<OperatorRegistry>,
     pub paused: bool,
+    /// Absent from older responses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pause_state: Option<BridgePauseState>,
 }
+
+/// Bridge pause state at the commit witnessed by the withdrawal context.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum BridgePauseState {
+    Active {
+        /// Votes signed at or before this time do not count.
+        unpaused_at_ms: Option<UnpausedAtMs>,
+    },
+    Paused,
+    #[serde(other)]
+    Unknown,
+}
+
+/// Proof block timestamp of an unpause, in Unix milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct UnpausedAtMs(pub u64);
 
 /// Governed Clock signing inputs before a debit. Read with a committed-state witness.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
