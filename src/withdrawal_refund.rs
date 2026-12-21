@@ -74,8 +74,8 @@ mod tests {
     use sha2::{Digest, Sha256};
 
     #[test]
-    fn refund_vote_preimage_is_stable() {
-        let positive = |value| NonZeroU64::new(value).expect("positive fixture field");
+    fn refund_vote_preimage_is_stable() -> Result<(), &'static str> {
+        let positive = |value| NonZeroU64::new(value).ok_or("zero fixture field");
         let refund = RecordExcludedWithdrawalRefund {
             exclusion: [4; WithdrawalExclusionEvidenceV1::ENCODED_LEN],
             assignment: ExcludedWithdrawalRefundAssignment {
@@ -86,11 +86,11 @@ mod tests {
                 owner: OwnerAddress::new([9; 20]),
                 request_commitment: [10; 32],
                 amount: MicroUsdc::new(11),
-                generation: positive(13),
+                generation: positive(13)?,
                 frozen_root: [14; 32],
-                frozen_height: positive(15),
-                freeze_slot: positive(16),
-                assignment_slot: positive(17),
+                frozen_height: positive(15)?,
+                freeze_slot: positive(16)?,
+                assignment_slot: positive(17)?,
                 assignment_bank_hash: SolanaBlockhash::new([18; 32]),
             },
             registry_epoch: RegistryEpoch::new(2),
@@ -100,5 +100,6 @@ mod tests {
             hex::encode(Sha256::digest(refund.vote_message(&[1; 32], 3))),
             "d4b39a65db0690c37e288703a75f55f1cd19a265899eb75a3067985d5acf64a3"
         );
+        Ok(())
     }
 }
