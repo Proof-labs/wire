@@ -1,11 +1,13 @@
 //! Version 2 node read responses: public views encoded as MessagePack maps keyed by field name.
-//! A view carries only public data, uses `Option` for absence, and ends each enum with `Unknown`,
+//! A view uses `Option` for absence and ends each enum with `Unknown`,
 //! so readers skip keys and variants they do not know and storage can change underneath.
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 
 mod deposit_journal;
 pub use deposit_journal::*;
+mod withdrawal_progress_auth;
+pub use withdrawal_progress_auth::*;
 
 use crate::bridge::{DebitHeight, DeploymentId, DepositTokenAccount, UnixSeconds};
 use crate::market_settings::MarketSettingsSequence;
