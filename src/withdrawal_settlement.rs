@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::bridge::FinalizedWithdrawalEvidenceV1;
-use crate::types::{OperatorKey, OperatorSignature, RegistryEpoch, WithdrawalId};
+use crate::types::{
+    OperatorKey, OperatorSignature, RegistryEpoch, SignatureThreshold, WithdrawalId,
+};
 
 /// One current Proof-registry vote over a finalized withdrawal outcome.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +39,16 @@ pub enum WithdrawalSettlementRefusal {
     DuplicateOperator(OperatorKey),
     ConflictingEvidence(OperatorKey),
     RefundRequiresReconciliation(WithdrawalId),
+    /// A refund bundle lists more signatures than the roster has members.
+    TooManySignatures {
+        submitted: usize,
+        roster: usize,
+    },
+    /// A refund bundle carries fewer distinct operators than the threshold.
+    InsufficientQuorum {
+        distinct: u16,
+        threshold: SignatureThreshold,
+    },
 }
 
 #[cfg(test)]
