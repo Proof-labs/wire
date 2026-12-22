@@ -369,6 +369,14 @@ pub enum WithdrawalMilestone {
     Unknown,
 }
 
+/// Terminal custody evidence whose settlement or refund has committed on Proof.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FundedWithdrawalSettlement {
+    pub proof_chain_id: crate::bridge::ids::ProofChainId,
+    #[serde(with = "serde_bytes")]
+    pub evidence: [u8; crate::bridge::FinalizedWithdrawalEvidenceV1::ENCODED_LEN],
+}
+
 // ---------------------------------------------------------------------------
 // Bridge custody
 // ---------------------------------------------------------------------------
