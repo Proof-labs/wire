@@ -399,7 +399,7 @@ dependencies = [
 
 [[package]]
 name = "proof-wire"
-version = "18.0.0"
+version = "18.1.0"
 dependencies = [
  "aws-lc-rs",
  "borsh",
