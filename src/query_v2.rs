@@ -509,6 +509,14 @@ pub struct FundedWithdrawalContext {
     pub pause_state: BridgePauseState,
 }
 
+/// Withdrawal context and retained envelope nonces from the same committed state.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FundedWithdrawalSigningContext {
+    pub context: FundedWithdrawalContext,
+    pub signer: Address,
+    pub recent_nonces: Vec<u64>,
+}
+
 /// Bridge pause state at the commit witnessed by the withdrawal context.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
